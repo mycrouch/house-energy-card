@@ -55,6 +55,7 @@ A third card in the same file draws every panel on the roof. Each panel fills wi
 type: custom:house-solar-card
 title: Solar panels
 columns: 6            # panels per row
+panel_aspect: 1.55    # panel height ÷ width; raise it to make the card taller
 panel_max: 300        # W, a panel's maximum output (sets the fill scale)
 low_threshold: 12     # %, flag panels this far below the median today
 panels:

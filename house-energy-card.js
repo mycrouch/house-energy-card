@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.3.1";
+const HEC_VERSION = "1.3.2";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -1050,7 +1050,7 @@ class HouseSolarCard extends HTMLElement {
       .t{font-size:16px}.sub{font-size:12px;color:var(--secondary-text-color,#727272)}
       .head{margin-bottom:12px}
       .roof{display:grid;gap:6px;padding:10px;border-radius:12px;background:linear-gradient(180deg,#e9ecef,#dfe3e7)}
-      .p{all:unset;position:relative;aspect-ratio:1/1.55;border-radius:5px;overflow:hidden;cursor:pointer;background:#1d2735;
+      .p{all:unset;position:relative;aspect-ratio:1/var(--hsc-aspect,1.55);border-radius:5px;overflow:hidden;cursor:pointer;background:#1d2735;
         box-shadow:inset 0 0 0 1.5px #c9ced4,0 1px 2px rgba(0,0,0,.15);-webkit-tap-highlight-color:transparent}
       .cells{position:absolute;inset:3px;background:
         linear-gradient(90deg,transparent 0 calc(33.3% - .5px),rgba(255,255,255,.13) calc(33.3% - .5px) calc(33.3% + .5px),transparent 0 calc(66.6% - .5px),rgba(255,255,255,.13) calc(66.6% - .5px) calc(66.6% + .5px),transparent 0),
@@ -1084,6 +1084,7 @@ class HouseSolarCard extends HTMLElement {
     $("title").textContent = this._config.title || "Solar panels";
     const roof = $("roof");
     roof.style.gridTemplateColumns = `repeat(${Math.max(1, this._config.columns || 6)},1fr)`;
+    roof.style.setProperty("--hsc-aspect", String(this._config.panel_aspect || 1.55));
     this._els = this._panels().map(p => {
       const b = document.createElement("button");
       b.className = "p";
@@ -1149,11 +1150,12 @@ const HSC_SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "panels", required: true, selector: { entity: { multiple: true, domain: "sensor", device_class: "power" } } },
   { name: "columns", selector: { number: { mode: "box", min: 1, max: 12 } } },
+  { name: "panel_aspect", selector: { number: { mode: "box", min: 0.5, max: 3, step: 0.05 } } },
   { name: "panel_max", selector: { number: { mode: "box", min: 50, max: 1000, step: 5, unit_of_measurement: "W" } } },
   { name: "low_threshold", selector: { number: { mode: "box", min: 3, max: 50, unit_of_measurement: "%" } } },
 ];
 const HSC_LABELS = {
-  title: "Title", panels: "Panel power sensors (roof order, left to right)", columns: "Panels per row", panel_max: "Panel maximum output", low_threshold: "Flag panels this far below the others today",
+  title: "Title", panels: "Panel power sensors (roof order, left to right)", columns: "Panels per row", panel_aspect: "Panel shape (height ÷ width, default 1.55)", panel_max: "Panel maximum output", low_threshold: "Flag panels this far below the others today",
 };
 
 class HouseSolarCardEditor extends HTMLElement {
