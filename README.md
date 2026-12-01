@@ -1,0 +1,84 @@
+# House Energy Card
+
+A Home Assistant Lovelace card that shows your home's power as an isometric house: solar panels on the roof, the grid connection, the household load and two big loads (hot water and pool), with animated flow lines that follow the power in real time.
+
+| Exporting | Importing |
+| --- | --- |
+| ![Exporting](images/exporting.png) | ![Importing](images/importing.png) |
+
+## Features
+
+- **Live flows.** Dots run along the wiring from the panels, to and from the grid, into the house, and out to the hot water tank and pool. They speed up as power rises and reverse when the grid flips between importing and exporting.
+- **Panel by panel.** Each roof panel brightens with its own microinverter's output. Tap a panel to open that inverter.
+- **Grid status.** Shows Importing, Exporting or Balanced, colour-coded.
+- **Big loads.** Optional hot water and pool sensors. The tank's element glows while heating, and the pool ripples while the pump runs.
+- **Today at a glance.** Two tiles show how much of today's energy came from solar instead of the grid, and today's solar production with the share exported. Both come from the recorder's long-term statistics, so the figures match the Energy dashboard.
+- **Follows your theme.** The card background, text and tiles use your theme colours, so it sits in with the cards around it, light or dark.
+- **Tap for detail.** Every value opens its entity's more-info dialog.
+
+## Installation
+
+### HACS (custom repository)
+
+1. HACS → three-dot menu → Custom repositories.
+2. Add `https://github.com/mycrouch/house-energy-card` with type **Dashboard**.
+3. Download **House Energy Card**, then hard-refresh the browser.
+
+### Manual
+
+Copy `house-energy-card.js` to `/config/www/`, then add `/local/house-energy-card.js` as a JavaScript module under Settings → Dashboards → Resources.
+
+## Configuration
+
+Add the card from the card picker ("House Energy Card"). It picks a starting set of sensors from your instance, such as an Enphase Envoy's production and net consumption sensors and any `sensor.inverter_*` panels, then everything is editable in the visual editor. YAML equivalent:
+
+```yaml
+type: custom:house-energy-card
+title: Energy
+solar: sensor.envoy_current_power_production
+grid: sensor.envoy_current_net_power_consumption
+home: sensor.envoy_current_power_consumption
+hot_water: sensor.hot_water_power
+pool: sensor.pool_power
+panels:
+  - sensor.inverter_1
+  - sensor.inverter_2
+  # … up to 11, top row first
+production_total: sensor.envoy_lifetime_energy_production
+import_total: sensor.envoy_lifetime_net_energy_consumption
+export_total: sensor.envoy_lifetime_net_energy_production
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `solar` | required | Solar production power sensor. |
+| `grid` | required | Net grid power: positive when importing, negative when exporting. |
+| `home` | solar + grid | Household consumption power sensor. |
+| `hot_water` | none | Power sensor for the hot water system. |
+| `pool` | none | Power sensor for the pool pump or circuit. |
+| `panels` | none | Up to 11 per-panel power sensors, top row (6) first, then the bottom row (5). |
+| `panel_max` | `400` | Panel rating in W, used to scale how brightly each panel glows. |
+| `production_total` | none | Cumulative solar energy sensor, for the Solar today tile. |
+| `import_total` | none | Cumulative grid import energy sensor, for the self-powered tile. |
+| `export_total` | none | Cumulative grid export energy sensor. |
+| `title` | `Energy` | Card title. |
+
+Power sensors can report in W or kW. Energy sensors can be in any energy unit, because the card asks the recorder for kWh.
+
+## Notes
+
+- The panels are laid out as a top row of six and a bottom row of five. With fewer sensors, the remaining panels stay dark.
+- The house, panels and flows are original inline SVG. No external images are loaded.
+
+## Related projects
+
+| Project | What it is |
+| --- | --- |
+| [alarm-mode-card](https://github.com/mycrouch/alarm-mode-card) | Alarm panel card with your own icons and labels for each mode |
+| [airtouch-card](https://github.com/mycrouch/airtouch-card) | Ducted air-conditioning card for AirTouch 4 and 5 |
+| [weather-console-card](https://github.com/mycrouch/weather-console-card) | Weather station console card |
+| [irrigation-schedule-card](https://github.com/mycrouch/irrigation-schedule-card) | Irrigation schedule card |
+
+## Licence
+
+MIT © Jason Crouch

@@ -1,0 +1,617 @@
+// House Energy Card
+// Isometric house view of solar, grid, home and the big loads, with live animated flows.
+const HEC_VERSION = "1.0.0";
+console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
+  "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
+
+const ISO = 0.866;
+const OX = 196;      // horizontal origin: centres the plot in a 420-wide view
+const SOLAR_X = 120; // x of the SOLAR callout leader
+
+class HouseEnergyCard extends HTMLElement {
+  setConfig(config) {
+    if (!config.solar || !config.grid) throw new Error("solar and grid entities are required");
+    this._config = {
+      title: "Energy",
+      panels: [],
+      ...config,
+    };
+    this._built = false;
+    this._key = null;
+    this._today = null;
+    this._todayAt = 0;
+    if (this._hass) this.hass = this._hass;
+  }
+
+  getCardSize() { return 8; }
+  getGridOptions() { return { columns: 12, rows: "auto", min_columns: 6 }; }
+
+  set hass(hass) {
+    this._hass = hass;
+    const first = !this._built;
+    if (first) this._build();
+    // only redraw when a watched entity changed
+    const c = this._config;
+    const ids = [c.solar, c.grid, c.home, c.hot_water, c.pool, ...(c.panels || [])].filter(Boolean);
+    const key = ids.map(id => hass.states[id] ? hass.states[id].state : "-").join("|");
+    if (first || key !== this._key) { this._key = key; this._update(); }
+    if (Date.now() - this._todayAt > 5 * 60 * 1000) this._fetchToday();
+  }
+
+  // ---------- helpers ----------
+  _watts(entity) {
+    const s = entity && this._hass.states[entity];
+    if (!s) return null;
+    const v = parseFloat(s.state);
+    if (!isFinite(v)) return null;
+    const u = (s.attributes.unit_of_measurement || "W").toLowerCase();
+    return u === "kw" ? v * 1000 : u === "mw" ? v * 1e6 : v;
+  }
+  _fmt(w) {
+    if (w === null) return "—";
+    const a = Math.abs(w);
+    return a >= 1000 ? `${(a / 1000).toFixed(2)} kW` : `${Math.round(a)} W`;
+  }
+  _p(x, y, z) { // world → screen
+    return [OX + (x - y) * ISO, 152 + (x + y) * 0.5 - z];
+  }
+  _pts(list) { return list.map(([x, y, z]) => this._p(x, y, z).join(",")).join(" "); }
+  _moreInfo(entity) {
+    if (!entity) return;
+    const ev = new Event("hass-more-info", { bubbles: true, composed: true });
+    ev.detail = { entityId: entity };
+    this.dispatchEvent(ev);
+  }
+
+  async _fetchToday() {
+    this._todayAt = Date.now();
+    const c = this._config;
+    if (!c.production_total) return;
+    const get = async (id) => {
+      if (!id) return null;
+      try {
+        const r = await this._hass.callWS({
+          type: "recorder/statistic_during_period",
+          statistic_id: id,
+          calendar: { period: "day" },
+          types: ["change"],
+          units: { energy: "kWh" },
+        });
+        return typeof r.change === "number" ? r.change : null;
+      } catch (e) { return null; }
+    };
+    const [prod, imp, exp] = await Promise.all([
+      get(c.production_total), get(c.import_total), get(c.export_total)]);
+    this._today = { prod, imp, exp };
+    this._updateToday();
+  }
+
+  // ---------- build ----------
+  _build() {
+    const L = 200, D = 110, H = 62, R = 50;
+    const P = (x, y, z) => this._p(x, y, z);
+    const pts = (l) => this._pts(l);
+
+    // roof plane (front slope): eave y=D,z=H  →  ridge y=D/2,z=H+R
+    const eave0 = [-8, D + 10, H - 6], eave1 = [L + 8, D + 10, H - 6];
+    const ridge0 = [-8, D / 2, H + R], ridge1 = [L + 8, D / 2, H + R];
+    const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+    // 11 panels: 6 on the top row, 5 on the bottom row
+    const panels = [];
+    const rows = [[6, 0.52, 0.92], [5, 0.1, 0.48]];
+    let idx = 0;
+    rows.forEach(([n, v0, v1]) => {
+      const cols = 6, gap = 0.012, startU = 0.06, spanU = 0.88;
+      const w = spanU / cols;
+      const offset = (cols - n) * w / 2;
+      for (let i = 0; i < n; i++) {
+        const u0 = startU + offset + i * w + gap, u1 = startU + offset + (i + 1) * w - gap;
+        const at = (u, v) => lerp(lerp(eave0, eave1, u), lerp(ridge0, ridge1, u), v);
+        const q = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+        const c = lerp(lerp(q[0], q[1], 0.5), lerp(q[3], q[2], 0.5), 0.5);
+        panels.push({ q, c, i: idx++ });
+      }
+    });
+    this._panelGeom = panels;
+
+    // anchor points for flows
+    const meter = P(20, D, 30);               // meter box on front wall, left
+    const poleBase = P(-14, D + 26, 0);       // grid pole out front-left
+    const poleTop = P(-14, D + 26, 46);
+    const pole = poleBase;
+    const win = P(118, D, 32);                // living area
+    const hws = P(L + 14, D - 18, 0);         // hot water tank, beside right wall
+    const pool = P(196, D + 22, 0);          // pool corner nearest the side yard
+    const roofDrop = P(3, D + 10, H - 6);
+    this._anchors = { meter, roofDrop, pole, win, hws, pool };
+    const homePt = P(L, D * 0.55, 34);
+    // point on the roof directly below the SOLAR label (x=74 on screen)
+    const solarPt = (() => { const y = D * 0.82, z = H + R * 0.35; const x = (SOLAR_X - OX) / ISO + y; return P(x, y, z); })();
+
+    const path = (id, d) => `<path id="${id}" d="${d}" class="wire"/>`;
+    const M = (p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+
+    const wires = [
+      // solar: from the array's left edge, down the roof slope, down the wall corner into the meter
+      path("w-solar", `M${M(P(3, D + 10 - 65 * 0.72, H - 6 + 56 * 0.72))} L${M(P(3, D + 10, H - 6))} L${M(P(3, D, H - 12))} L${M(P(3, D, 30))} L${M(P(12, D, 30))}`),
+      // grid: out of the meter, along the wall, overhead to the pole
+      path("w-grid", `M${M(P(12, D, 24))} L${M(P(0, D, 24))} L${M(poleTop)}`),
+      // home: along the wall into the living area
+      path("w-home", `M${M(P(28, D, 30))} L${M(P(104, D, 30))}`),
+      // hot water: down from the meter, along the base of the wall, round the corner to the tank
+      path("w-hws", `M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, D - 18, 6))} L${M(P(L + 6, D - 18, 6))}`),
+      // pool: tees off the wall run out to the pool
+      path("w-pool", `M${M(P(140, D, 6))} L${M(P(140, D + 22, 1))}`),
+    ].join("");
+
+    const poolQuad = [[92, D + 26, 0], [192, D + 26, 0], [192, D + 74, 0], [92, D + 74, 0]];
+    const bush = (x, y, r, c = "#8fb87b") => { const [sx, sy] = P(x, y, 0);
+      return `<g class="bush"><ellipse cx="${sx.toFixed(1)}" cy="${(sy + 1).toFixed(1)}" rx="${(r * 1.3).toFixed(1)}" ry="${(r * 0.55).toFixed(1)}" class="bush-shadow"/>
+        <circle cx="${(sx - r * 0.5).toFixed(1)}" cy="${(sy - r * 0.6).toFixed(1)}" r="${(r * 0.8).toFixed(1)}" fill="${c}"/>
+        <circle cx="${(sx + r * 0.5).toFixed(1)}" cy="${(sy - r * 0.55).toFixed(1)}" r="${(r * 0.75).toFixed(1)}" fill="${c}"/>
+        <circle cx="${sx.toFixed(1)}" cy="${(sy - r).toFixed(1)}" r="${(r * 0.85).toFixed(1)}" fill="${c}" class="bush-top"/></g>`; };
+    const hlines = (x0, x1, y, z0, z1, step) => { let o = ""; for (let z = z0 + step; z < z1; z += step) o += `<polyline points="${pts([[x0, y, z], [x1, y, z]])}"/>`; return o; };
+    const sidelines = (y0, y1, x, z0, z1, step) => { let o = ""; for (let z = z0 + step; z < z1; z += step) o += `<polyline points="${pts([[x, y0, z], [x, y1, z]])}"/>`; return o; };
+    const winFrame = (x0, x1, z0, z1, mull) => {
+      const q = [[x0, D, z0], [x1, D, z0], [x1, D, z1], [x0, D, z1]];
+      let o = `<polygon class="win-frame" points="${pts(q)}"/>`;
+      mull.forEach(t => { const x = x0 + (x1 - x0) * t; o += `<polyline class="mullion" points="${pts([[x, D, z0], [x, D, z1]])}"/>`; });
+      o += `<polyline class="mullion" points="${pts([[x0, D, z0 + (z1 - z0) * 0.62], [x1, D, z0 + (z1 - z0) * 0.62]])}"/>`;
+      o += `<polygon class="sill" points="${pts([[x0 - 2, D, z0], [x1 + 2, D, z0], [x1 + 2, D + 3, z0 - 1.5], [x0 - 2, D + 3, z0 - 1.5]])}"/>`;
+      return o; };
+
+    const svg = `
+<svg viewBox="0 0 420 384" xmlns="http://www.w3.org/2000/svg" class="scene">
+  <defs>
+    <linearGradient id="g-roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8a929c"/><stop offset="1" stop-color="#737b86"/></linearGradient>
+    <linearGradient id="g-front" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fbfbfc"/><stop offset="1" stop-color="#eceef1"/></linearGradient>
+    <linearGradient id="g-side" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#dfe3e7"/><stop offset="1" stop-color="#d3d8de"/></linearGradient>
+    <linearGradient id="g-panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34558f"/><stop offset="1" stop-color="#1c2f55"/></linearGradient>
+    <linearGradient id="g-window" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#f0a83c"/></linearGradient>
+    <linearGradient id="g-water" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3fb6d9"/><stop offset="1" stop-color="#1d6f8f"/></linearGradient>
+    <filter id="f-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="f-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+
+  <!-- lawn, path and shadow -->
+  <polygon class="lawn" points="${pts([[-24, -16, 0], [L + 40, -16, 0], [L + 40, D + 90, 0], [-24, D + 90, 0]])}"/>
+  <polygon class="lawn-edge" points="${pts([[-24, D + 90, 0], [L + 40, D + 90, 0], [L + 40, D + 90, -4], [-24, D + 90, -4]])}"/>
+  <polygon class="lawn-edge2" points="${pts([[L + 40, -16, 0], [L + 40, D + 90, 0], [L + 40, D + 90, -4], [L + 40, -16, -4]])}"/>
+  <polygon class="path" points="${pts([[54, D, 0], [72, D, 0], [72, D + 90, 0], [54, D + 90, 0]])}"/>
+  <polygon class="house-shadow" filter="url(#f-soft)" points="${pts([[L, -4, 0], [L + 34, 14, 0], [L + 34, D + 8, 0], [L, D + 4, 0]])}"/>
+  <polygon class="plinth-shadow" points="${pts([[-2, D, 0], [L + 2, D, 0], [L + 2, D + 4, 0], [-2, D + 4, 0]])}"/>
+
+  <!-- pool -->
+  <polygon class="pool-edge" points="${pts([[86, D + 20, 0], [198, D + 20, 0], [198, D + 80, 0], [86, D + 80, 0]])}"/>
+  <polygon class="pool-inner" points="${pts([[92, D + 26, 0], [192, D + 26, 0], [192, D + 26, -5], [92, D + 26, -5]])}"/>
+  <polygon id="pool-water" fill="url(#g-water)" points="${pts(poolQuad.map(([x, y]) => [x, y, -2]))}"/>
+  <g id="pool-ripples" class="ripples">
+    <polyline points="${pts([[106, D + 40, -2], [170, D + 40, -2]])}"/>
+    <polyline points="${pts([[114, D + 54, -2], [178, D + 54, -2]])}"/>
+    <polyline points="${pts([[104, D + 66, -2], [160, D + 66, -2]])}"/>
+  </g>
+
+  <!-- tree behind, left -->
+  <g class="tree">
+    <polyline class="trunk" points="${pts([[L + 26, 4, 0], [L + 26, 4, 34]])}"/>
+    ${(() => { const [tx, ty] = P(L + 26, 4, 46); return `<circle cx="${(tx - 9).toFixed(1)}" cy="${(ty + 6).toFixed(1)}" r="15" fill="#7fae6d"/><circle cx="${(tx + 9).toFixed(1)}" cy="${(ty + 4).toFixed(1)}" r="14" fill="#8dba7a"/><circle cx="${tx.toFixed(1)}" cy="${(ty - 8).toFixed(1)}" r="15" fill="#99c486"/>`; })()}
+  </g>
+
+  <!-- side wall + gable (x=L) -->
+  <polygon fill="url(#g-side)" points="${pts([[L, 0, 0], [L, D, 0], [L, D, H], [L, D / 2, H + R], [L, 0, H]])}"/>
+  <g class="boards">${sidelines(0, D, L, 4, H, 5)}</g>
+  <polygon class="plinth side" points="${pts([[L, 0, 0], [L, D, 0], [L, D, 4], [L, 0, 4]])}"/>
+  <polygon class="win side-win" points="${pts([[L, 22, 18], [L, 52, 18], [L, 52, 44], [L, 22, 44]])}"/>
+  <polygon class="win-frame" points="${pts([[L, 22, 18], [L, 52, 18], [L, 52, 44], [L, 22, 44]])}"/>
+  <polyline class="mullion" points="${pts([[L, 37, 18], [L, 37, 44]])}"/>
+  <polygon class="vent" points="${pts([[L, D / 2 - 6, H + 16], [L, D / 2 + 6, H + 16], [L, D / 2, H + 27]])}"/>
+  <!-- front wall (y=D) -->
+  <polygon fill="url(#g-front)" points="${pts([[0, D, 0], [L, D, 0], [L, D, H], [0, D, H]])}"/>
+  <g class="boards">${hlines(0, L, D, 4, H, 5)}</g>
+  <polygon class="plinth" points="${pts([[0, D, 0], [L, D, 0], [L, D, 4], [0, D, 4]])}"/>
+  <polyline class="corner" points="${pts([[L, D, 0], [L, D, H]])}"/>
+  <!-- windows -->
+  <g id="windows">
+    <polygon class="win" points="${pts([[96, D, 14], [150, D, 14], [150, D, 50], [96, D, 50]])}"/>
+    <polygon class="win" points="${pts([[160, D, 14], [186, D, 14], [186, D, 50], [160, D, 50]])}"/>
+    <polygon class="win-glow" filter="url(#f-glow)" points="${pts([[96, D, 14], [186, D, 14], [186, D, 50], [96, D, 50]])}"/>
+    ${winFrame(96, 150, 14, 50, [1 / 3, 2 / 3])}
+    ${winFrame(160, 186, 14, 50, [0.5])}
+  </g>
+  <polygon class="door-frame" points="${pts([[50, D, 0], [76, D, 0], [76, D, 46], [50, D, 46]])}"/>
+  <polygon class="door" points="${pts([[52, D, 0], [74, D, 0], [74, D, 44], [52, D, 44]])}"/>
+  <polygon class="door-glass" points="${pts([[66, D, 6], [71, D, 6], [71, D, 38], [66, D, 38]])}"/>
+  ${(() => { const [hx, hy] = P(56, D, 22); return `<circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="1.1" class="handle"/>`; })()}
+  ${bush(30, D + 8, 6)} ${bush(84, D + 8, 5, "#86b173")}
+  <!-- meter box -->
+  <polygon class="meter" points="${pts([[12, D, 20], [28, D, 20], [28, D, 40], [12, D, 40]])}"/>
+  <polyline class="meter-line" points="${pts([[14, D, 34], [26, D, 34]])}"/>
+
+  <!-- hot water tank -->
+  <g class="hws" transform="translate(${hws[0].toFixed(1)},${hws[1].toFixed(1)})">
+    <rect x="-9" y="-44" width="18" height="44" rx="8"/>
+    <ellipse cx="0" cy="-44" rx="9" ry="4" class="hws-top"/>
+    <rect id="hws-band" x="-9" y="-18" width="18" height="4" class="hws-band"/>
+  </g>
+
+  <!-- roof -->
+  <polygon class="fascia" points="${pts([eave0, eave1, [eave1[0], eave1[1], eave1[2] - 3.5], [eave0[0], eave0[1], eave0[2] - 3.5]])}"/>
+  <polygon class="barge" points="${pts([eave1, ridge1, [ridge1[0], ridge1[1], ridge1[2] - 3.5], [eave1[0], eave1[1], eave1[2] - 3.5]])}"/>
+  <polygon fill="url(#g-roof)" points="${pts([eave0, eave1, ridge1, ridge0])}"/>
+  <g class="courses">${[0.12, 0.24, 0.36, 0.48, 0.6, 0.72, 0.84].map(t => `<polyline points="${pts([lerp(eave0, ridge0, t), lerp(eave1, ridge1, t)])}"/>`).join("")}</g>
+  <polyline class="gutter" points="${pts([[eave0[0], eave0[1] + 1, eave0[2] - 3.5], [eave1[0], eave1[1] + 1, eave1[2] - 3.5]])}"/>
+  <polygon class="ridge-cap" points="${pts([ridge0, ridge1, [ridge1[0], ridge1[1] + 4, ridge1[2] - 3], [ridge0[0], ridge0[1] + 4, ridge0[2] - 3]])}"/>
+  <g id="panels">
+    ${panels.map(p => `<polygon class="panel" data-i="${p.i}" fill="url(#g-panel)" points="${pts(p.q)}"/>`).join("")}
+    ${panels.map(p => `<polygon class="panel-sun" data-i="${p.i}" points="${pts(p.q)}"/>`).join("")}
+    ${panels.map(p => { const m0 = lerp(p.q[0], p.q[3], 0.5), m1 = lerp(p.q[1], p.q[2], 0.5), n0 = lerp(p.q[0], p.q[1], 0.5), n1 = lerp(p.q[3], p.q[2], 0.5);
+      return `<polyline class="panel-cell" points="${pts([m0, m1])}"/><polyline class="panel-cell" points="${pts([n0, n1])}"/>`; }).join("")}
+  </g>
+
+  <!-- grid pole -->
+  <g class="pole" transform="translate(${poleBase[0].toFixed(1)},${poleBase[1].toFixed(1)})">
+    <line x1="0" y1="0" x2="0" y2="${(poleTop[1] - poleBase[1]).toFixed(1)}"/><line x1="-8" y1="${(poleTop[1] - poleBase[1] + 4).toFixed(1)}" x2="8" y2="${(poleTop[1] - poleBase[1] + 4).toFixed(1)}"/>
+  </g>
+
+  <!-- wires and flow dots -->
+  <g id="wires">${wires}</g>
+  <g id="dots"></g>
+
+  <!-- callouts -->
+  <g class="callouts">
+    <line class="lead" x1="${SOLAR_X}" y1="58" x2="${SOLAR_X}" y2="${solarPt[1].toFixed(0)}"/>
+    <circle class="lead-dot" cx="${SOLAR_X}" cy="${solarPt[1].toFixed(0)}" r="2"/>
+    <text x="${SOLAR_X + 6}" y="30" class="val" id="t-solar">—</text>
+    <text x="${SOLAR_X + 6}" y="48" class="lbl">SOLAR</text>
+
+    <line class="lead" x1="${homePt[0].toFixed(0)}" y1="58" x2="${homePt[0].toFixed(0)}" y2="${homePt[1].toFixed(0)}"/>
+    <circle class="lead-dot" cx="${homePt[0].toFixed(0)}" cy="${homePt[1].toFixed(0)}" r="2"/>
+    <text x="${(homePt[0] + 6).toFixed(0)}" y="30" class="val" id="t-home">—</text>
+    <text x="${(homePt[0] + 6).toFixed(0)}" y="48" class="lbl">HOME</text>
+
+    <line class="lead" x1="${(poleBase[0] + 8).toFixed(0)}" y1="${(poleBase[1] + 6).toFixed(0)}" x2="${(poleBase[0] + 8).toFixed(0)}" y2="340"/>
+    <text x="${(poleBase[0] + 14).toFixed(0)}" y="340" class="val sm" id="t-grid">—</text>
+    <text x="${(poleBase[0] + 14).toFixed(0)}" y="354" class="lbl">GRID</text>
+    <text x="${(poleBase[0] + 14).toFixed(0)}" y="368" class="pill" id="p-grid">—</text>
+
+    <line class="lead" x1="${(hws[0] + 10).toFixed(0)}" y1="${(hws[1] - 6).toFixed(0)}" x2="${(hws[0] + 30).toFixed(0)}" y2="${(hws[1] + 4).toFixed(0)}"/>
+    <text x="${(hws[0] + 34).toFixed(0)}" y="${(hws[1] + 8).toFixed(0)}" class="val sm" id="t-hws">—</text>
+    <text x="${(hws[0] + 34).toFixed(0)}" y="${(hws[1] + 22).toFixed(0)}" class="lbl">HOT WATER</text>
+
+    <line class="lead" x1="${(pool[0] + 4).toFixed(0)}" y1="${(pool[1] + 4).toFixed(0)}" x2="${(pool[0] + 4).toFixed(0)}" y2="${(pool[1] + 22).toFixed(0)}"/>
+    <text x="${(pool[0] + 10).toFixed(0)}" y="${(pool[1] + 22).toFixed(0)}" class="val sm" id="t-pool">—</text>
+    <text x="${(pool[0] + 10).toFixed(0)}" y="${(pool[1] + 36).toFixed(0)}" class="lbl">POOL</text>
+  </g>
+</svg>`;
+
+    const css = `
+:host { display:block; }
+ha-card { background:var(--ha-card-background, var(--card-background-color, #fff)); color:var(--primary-text-color, #212121); overflow:hidden; border-radius:var(--ha-card-border-radius,16px); padding:14px 14px 12px; }
+.head { display:flex; justify-content:space-between; align-items:baseline; margin:0 4px 4px; }
+.head .t { font-size:16px; font-weight:400; color:var(--primary-text-color, #212121); }
+.head .s { font-size:12px; color:var(--secondary-text-color, #727272); }
+.scene { width:100%; display:block; }
+.lawn { fill:#e7efe0; } .lawn-edge { fill:#cfd9c6; } .lawn-edge2 { fill:#dbe4d2; }
+.path { fill:#eceef0; }
+.house-shadow { fill:#000; opacity:.08; }
+.plinth-shadow { fill:#000; opacity:.05; }
+.tree .trunk { stroke:#8b7560; stroke-width:3; fill:none; }
+.bush-shadow { fill:#000; opacity:.07; } .bush-top { filter:brightness(1.08); }
+.boards polyline { stroke:rgba(0,0,0,.045); stroke-width:.6; fill:none; }
+.plinth { fill:#c9ced4; } .plinth.side { fill:#bcc2c9; }
+.corner { stroke:#d0d5db; stroke-width:1.2; }
+.win-frame { fill:none; stroke:#ffffff; stroke-width:1.6; stroke-linejoin:round; }
+.mullion { stroke:#ffffff; stroke-width:1.1; fill:none; }
+.sill { fill:#d8dce1; }
+.vent { fill:#cdd2d8; }
+.door-frame { fill:#ffffff; }
+.door-glass { fill:#c9d2dc; }
+.handle { fill:#e9ecef; }
+.meter-line { stroke:#c2c8cf; stroke-width:.8; }
+.fascia { fill:#e9ecef; } .barge { fill:#dfe3e7; }
+.gutter { stroke:#cfd4da; stroke-width:1.4; fill:none; }
+.courses polyline { stroke:rgba(0,0,0,.07); stroke-width:.6; fill:none; }
+.ridge-cap { fill:#646c76; }
+.pool-inner { fill:#1d6f8f; opacity:.55; }
+.pool-edge { fill:#f6f7f8; stroke:#d3d8de; stroke-width:.8; }
+.ripples polyline { fill:none; stroke:rgba(255,255,255,.6); stroke-width:1; stroke-dasharray:3 5; }
+.ripples.on polyline { animation: ripple 2.4s linear infinite; }
+@keyframes ripple { to { stroke-dashoffset:-16; } }
+.win { fill:#c9d2dc; transition:fill .6s; }
+.win.lit { fill:url(#g-window); }
+.win-glow { fill:#ffb347; opacity:0; transition:opacity .6s; }
+.door { fill:#7d8792; }
+.meter { fill:#8b939d; }
+.hws rect:first-child { fill:#f4f5f7; stroke:#aab3bd; stroke-width:.8; }
+.hws-top { fill:#ffffff; stroke:#aab3bd; stroke-width:.8; }
+.hws-band { fill:#c3c9d0; transition:fill .4s; }
+.hws-band.on { fill:#ff7a45; }
+.ridge { stroke:#646c76; stroke-width:1.2; fill:none; }
+.panel { stroke:#0d1119; stroke-width:.6; cursor:pointer; }
+.panel-sun { fill:#9cc4ff; opacity:0; pointer-events:none; transition:opacity 1s; }
+.panel-cell { stroke:rgba(150,180,230,.18); stroke-width:.5; fill:none; pointer-events:none; }
+.pole line { stroke:#8b939d; stroke-width:2; }
+.wire { fill:none; stroke:#cfd4da; stroke-width:1.4; stroke-linejoin:round; stroke-linecap:round; }
+.wire.on { stroke:#b4bcc5; }
+.dot { r:2.4; }
+.dot.solar { fill:#f0a400; } .dot.grid-in { fill:#e5533d; } .dot.grid-out { fill:#2e9d5b; }
+.dot.home { fill:#f0a400; } .dot.hws { fill:#f26b2a; } .dot.pool { fill:#1f9fd0; }
+.lead { stroke:#b4bcc5; stroke-width:.8; }
+.lead-dot { fill:#8b939d; }
+.val { font: 500 20px/1 var(--paper-font-common-base_-_font-family, system-ui, sans-serif); fill:var(--primary-text-color, #212121); }
+.val.sm { font-size:15px; }
+.lbl { font: 600 10px/1 system-ui, sans-serif; letter-spacing:1.4px; fill:var(--secondary-text-color, #727272); }
+.pill { font: 600 11px/1 system-ui, sans-serif; fill:var(--secondary-text-color, #727272); }
+.pill.import { fill:#e5533d; } .pill.export { fill:#2e9d5b; }
+.callouts text { cursor:pointer; }
+.tiles { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
+.tile { background:var(--secondary-background-color, #f0f0f0); border-radius:14px; padding:12px 14px; cursor:pointer; }
+.tile .k { font-size:12px; color:var(--secondary-text-color, #727272); }
+.tile .v { font-size:26px; font-weight:400; color:var(--primary-text-color, #212121); margin:4px 0 2px; }
+.tile .v small { font-size:13px; font-weight:400; color:var(--secondary-text-color, #727272); margin-left:3px; }
+.tile .sub { font-size:12px; color:var(--secondary-text-color, #727272); }
+.bar { display:flex; gap:3px; margin-top:8px; }
+.bar i { flex:1; height:8px; border-radius:3px; background:rgba(0,0,0,.09); }
+.bar i.on { background:#f0a400; }
+`;
+
+    this.innerHTML = "";
+    const root = this.attachShadow ? (this.shadowRoot || this.attachShadow({ mode: "open" })) : this;
+    root.innerHTML = `<style>${css}</style>
+<ha-card>
+  <div class="head"><span class="t">${this._config.title}</span><span class="s" id="s-mode"></span></div>
+  ${svg}
+  <div class="tiles">
+    <div class="tile" id="tile-self">
+      <div class="k">Self-powered today</div>
+      <div class="v" id="v-self">—</div>
+      <div class="sub" id="s-self">&nbsp;</div>
+      <div class="bar" id="bar-self">${"<i></i>".repeat(10)}</div>
+    </div>
+    <div class="tile" id="tile-solar">
+      <div class="k">Solar today</div>
+      <div class="v" id="v-prod">—</div>
+      <div class="sub" id="s-prod">&nbsp;</div>
+      <div class="bar" id="bar-exp">${"<i></i>".repeat(10)}</div>
+    </div>
+  </div>
+</ha-card>`;
+    this._root = root;
+    const $ = (s) => root.querySelector(s);
+    this.$ = $;
+
+    // taps
+    const c = this._config;
+    root.querySelectorAll(".panel").forEach(el =>
+      el.addEventListener("click", () => this._moreInfo(c.panels[+el.dataset.i])));
+    const tap = (sel, ent) => { const el = $(sel); if (el) el.addEventListener("click", () => this._moreInfo(ent)); };
+    tap("#t-solar", c.solar); tap("#t-home", c.home); tap("#t-grid", c.grid);
+    tap("#t-hws", c.hot_water); tap("#t-pool", c.pool);
+    tap("#tile-solar", c.solar); tap("#tile-self", c.home);
+
+    this._dotState = {};
+    this._built = true;
+  }
+
+  // animated dots along a wire; speed scales with power
+  _flow(id, watts, cls, reverse = false) {
+    const g = this.$("#dots");
+    const wire = this.$(`#w-${id}`);
+    const on = watts !== null && watts > 15;
+    wire.classList.toggle("on", on);
+    const key = on ? `${cls}|${reverse}|${this._band(watts)}` : "off";
+    if (this._dotState[id] === key) return;
+    this._dotState[id] = key;
+    g.querySelectorAll(`[data-w="${id}"]`).forEach(n => n.remove());
+    if (!on) return;
+    const dur = Math.max(1.2, 6 - Math.log10(Math.max(watts, 20)) * 1.4).toFixed(2);
+    const n = 3;
+    for (let k = 0; k < n; k++) {
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      c.setAttribute("class", `dot ${cls}`);
+      c.setAttribute("r", "2.4");
+      c.dataset.w = id;
+      const m = document.createElementNS("http://www.w3.org/2000/svg", "animateMotion");
+      m.setAttribute("dur", `${dur}s`);
+      m.setAttribute("repeatCount", "indefinite");
+      m.setAttribute("begin", `${(-k * dur / n).toFixed(2)}s`);
+      if (reverse) { m.setAttribute("keyPoints", "1;0"); m.setAttribute("keyTimes", "0;1"); m.setAttribute("calcMode", "linear"); }
+      const mp = document.createElementNS("http://www.w3.org/2000/svg", "mpath");
+      mp.setAttributeNS("http://www.w3.org/1999/xlink", "href", `#w-${id}`);
+      mp.setAttribute("href", `#w-${id}`);
+      m.appendChild(mp);
+      c.appendChild(m);
+      g.appendChild(c);
+    }
+  }
+  _band(w) { return w < 300 ? 0 : w < 1500 ? 1 : w < 4000 ? 2 : 3; }
+
+  _update() {
+    if (!this._built) return;
+    const c = this._config, $ = this.$;
+    const solar = Math.max(0, this._watts(c.solar) ?? 0);
+    const grid = this._watts(c.grid);               // + import, − export
+    const home = c.home ? this._watts(c.home) : (grid !== null ? solar + grid : null);
+    const hws = this._watts(c.hot_water);
+    const pool = this._watts(c.pool);
+
+    $("#t-solar").textContent = this._fmt(solar);
+    $("#t-home").textContent = this._fmt(home);
+    $("#t-grid").textContent = this._fmt(grid);
+    const pg = $("#p-grid");
+    if (grid === null) { pg.textContent = "Unavailable"; pg.setAttribute("class", "pill"); }
+    else if (grid > 15) { pg.textContent = "Importing"; pg.setAttribute("class", "pill import"); }
+    else if (grid < -15) { pg.textContent = "Exporting"; pg.setAttribute("class", "pill export"); }
+    else { pg.textContent = "Balanced"; pg.setAttribute("class", "pill"); }
+
+    const hwsTxt = hws === null ? "Offline" : hws > 50 ? this._fmt(hws) : "Idle";
+    $("#t-hws").textContent = hwsTxt;
+    $("#hws-band").classList.toggle("on", hws !== null && hws > 50);
+    $("#t-pool").textContent = pool === null ? "—" : pool > 30 ? this._fmt(pool) : "Off";
+    $("#pool-ripples").classList.toggle("on", pool !== null && pool > 30);
+
+    // windows light with household load
+    const lit = home !== null && home > 150;
+    this._root.querySelectorAll(".win").forEach(w => w.classList.toggle("lit", lit));
+    this.$(".win-glow").style.opacity = lit ? Math.min(0.55, 0.15 + home / 8000).toFixed(2) : 0;
+
+    // panels glow by their own output (or share of total)
+    const ratings = c.panel_max || 400;
+    this._root.querySelectorAll(".panel-sun").forEach(el => {
+      const w = this._watts(c.panels[+el.dataset.i]);
+      el.style.opacity = w === null ? 0 : Math.min(0.28, (w / ratings) * 0.35).toFixed(2);
+    });
+
+    // status line
+    let mode = "";
+    if (solar < 20) mode = "Night · on grid";
+    else if (grid !== null && grid < -15) mode = "Solar surplus · exporting";
+    else if (grid !== null && grid > 15) mode = "Solar + grid";
+    else mode = "Running on solar";
+    $("#s-mode").textContent = mode;
+
+    // flows
+    this._flow("solar", solar, "solar");
+    this._flow("grid", grid === null ? null : Math.abs(grid), grid > 0 ? "grid-in" : "grid-out", grid > 0);
+    this._flow("home", home, "home");
+    this._flow("hws", hws, "hws");
+    this._flow("pool", pool, "pool");
+  }
+
+  _updateToday() {
+    if (!this._built || !this._today) return;
+    const { prod, imp, exp } = this._today, $ = this.$;
+    if (prod !== null) {
+      $("#v-prod").innerHTML = `${prod.toFixed(1)}<small>kWh</small>`;
+      const expPct = prod > 0 && exp !== null ? Math.min(1, exp / prod) : 0;
+      $("#s-prod").textContent = exp !== null ? `${exp.toFixed(1)} kWh exported (${Math.round(expPct * 100)}%)` : "";
+      $("#bar-exp").querySelectorAll("i").forEach((el, i) => el.classList.toggle("on", i < Math.round(expPct * 10)));
+    }
+    if (prod !== null && imp !== null && exp !== null) {
+      const used = prod - exp + imp;
+      const self = used > 0 ? Math.max(0, Math.min(1, 1 - imp / used)) : 0;
+      $("#v-self").innerHTML = `${Math.round(self * 100)}<small>%</small>`;
+      $("#s-self").textContent = `${imp.toFixed(1)} of ${used.toFixed(1)} kWh from grid`;
+      $("#bar-self").querySelectorAll("i").forEach((el, i) => el.classList.toggle("on", i < Math.round(self * 10)));
+    }
+  }
+
+  static getConfigElement() { return document.createElement("house-energy-card-editor"); }
+
+  // Best-guess starting config from what the instance actually has.
+  static getStubConfig(hass) {
+    const ids = Object.keys((hass && hass.states) || {}).filter(id => id.startsWith("sensor."));
+    const dc = (id) => hass.states[id].attributes.device_class;
+    const power = ids.filter(id => dc(id) === "power");
+    const energy = ids.filter(id => dc(id) === "energy");
+    const pick = (list, ...parts) => list.find(id => parts.every(p => id.includes(p)));
+    const cfg = {
+      title: "Energy",
+      solar: pick(power, "production") || pick(power, "solar") || "",
+      grid: pick(power, "net", "consumption") || pick(power, "grid") || "",
+      home: power.find(id => id.includes("consumption") && !id.includes("net") && !id.includes("balanced")) || "",
+      panels: ids.filter(id => id.startsWith("sensor.inverter_") && dc(id) === "power").slice(0, 11),
+      production_total: pick(energy, "lifetime", "production") || "",
+      import_total: pick(energy, "lifetime", "net", "consumption") || "",
+      export_total: pick(energy, "lifetime", "net", "production") || "",
+    };
+    const hw = power.find(id => id.includes("hot_water"));
+    if (hw) cfg.hot_water = hw;
+    const pool = power.find(id => id.includes("pool"));
+    if (pool) cfg.pool = pool;
+    Object.keys(cfg).forEach(k => { if (cfg[k] === "" || (Array.isArray(cfg[k]) && !cfg[k].length)) delete cfg[k]; });
+    return cfg;
+  }
+}
+
+// ---------- visual editor ----------
+const HEC_LABELS = {
+  title: "Title",
+  solar: "Solar production power",
+  grid: "Grid net power (+ import, − export)",
+  home: "Home consumption power (optional)",
+  hot_water: "Hot water power (optional)",
+  pool: "Pool power (optional)",
+  panels: "Panel power sensors (top row of 6 first, then 5)",
+  panel_max: "Panel rating (W)",
+  today: "Today tiles",
+  production_total: "Solar energy total",
+  import_total: "Grid import energy total",
+  export_total: "Grid export energy total",
+};
+const HEC_SCHEMA = [
+  { name: "title", selector: { text: {} } },
+  { name: "solar", required: true, selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "grid", required: true, selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "home", selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "hot_water", selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "pool", selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "panels", selector: { entity: { domain: "sensor", device_class: "power", multiple: true } } },
+  { name: "panel_max", selector: { number: { min: 100, max: 1000, step: 10, mode: "box", unit_of_measurement: "W" } } },
+  { name: "today", type: "expandable", flatten: true, title: "Today tiles", schema: [
+    { name: "production_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+    { name: "import_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+    { name: "export_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+  ] },
+];
+
+class HouseEnergyCardEditor extends HTMLElement {
+  setConfig(config) {
+    const norm = JSON.stringify({ ...config, type: undefined });
+    if (norm === this._norm) return;          // HA echoes our own change back: don't rebuild (keeps focus)
+    this._norm = norm;
+    this._config = { ...config };
+    this._render();
+  }
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+  }
+  _render() {
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => HEC_LABELS[s.name] || s.name;
+      this._form.addEventListener("value-changed", (e) => {
+        const v = { ...e.detail.value, ...(e.detail.value.today || {}) };
+        delete v.today;
+        const out = { ...this._config, ...v };
+        Object.keys(out).forEach(k => {
+          if (out[k] === "" || out[k] === undefined || out[k] === null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
+        });
+        out.type = this._config.type || "custom:house-energy-card";
+        this._config = out;
+        this._norm = JSON.stringify({ ...out, type: undefined });
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: out }, bubbles: true, composed: true }));
+      });
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = HEC_SCHEMA;
+    this._form.data = this._config;
+  }
+}
+if (!customElements.get("house-energy-card-editor")) {
+  customElements.define("house-energy-card-editor", HouseEnergyCardEditor);
+}
+
+if (!customElements.get("house-energy-card")) {
+  customElements.define("house-energy-card", HouseEnergyCard);
+}
+window.customCards = window.customCards || [];
+if (!window.customCards.find(c => c.type === "house-energy-card")) {
+  window.customCards.push({
+    type: "house-energy-card",
+    name: "House Energy Card",
+    description: "Isometric house view of solar, grid, home and big loads with live flows.",
+    preview: true,
+    documentationURL: "https://github.com/mycrouch/house-energy-card",
+  });
+}
