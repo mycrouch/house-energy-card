@@ -16,6 +16,32 @@ A Home Assistant Lovelace card that shows your home's power as an isometric hous
 - **Follows your theme.** The card background, text and tiles use your theme colours, so it sits in with the cards around it, light or dark.
 - **Tap for detail.** Every value opens its entity's more-info dialog.
 
+## House Power Graph Card
+
+The same file also provides a companion card: one calendar day of energy in 15-minute bars. Above the line is where the energy came from (solar, then grid import). Below the line is where it went (the house, then export).
+
+| Wide column | Narrow column |
+| --- | --- |
+| ![Day view](images/day-view.png) | ![Day view, narrow](images/day-view-narrow.png) |
+
+- **Daily summary.** Imported and Produced flow into a Consumed ring, coloured by how much came from solar, with Exported and net export or import beside it.
+- **Any day.** Arrows step back through previous days. Today's bars stop at the current time.
+- **Series toggles.** Tap Produced, Consumed or Grid to show or hide them.
+- **Touch for detail.** Hover or touch a bar for that quarter-hour's figures.
+- **Exact totals.** Point it at your cumulative energy sensors and the totals match the Energy dashboard. Without them it adds up the 15-minute readings.
+
+```yaml
+type: custom:house-power-graph-card
+title: Energy today
+solar: sensor.envoy_current_power_production
+grid: sensor.envoy_current_net_power_consumption
+production_total: sensor.envoy_lifetime_energy_production
+import_total: sensor.envoy_lifetime_net_energy_consumption
+export_total: sensor.envoy_lifetime_net_energy_production
+```
+
+Both cards adapt to narrow columns: on a phone the text and ring resize to stay readable.
+
 ## Installation
 
 ### HACS (custom repository)

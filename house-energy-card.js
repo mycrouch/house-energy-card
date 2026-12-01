@@ -1,6 +1,6 @@
-// House Energy Card
+// House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.0.0";
+const HEC_VERSION = "1.1.0";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -361,6 +361,12 @@ ha-card { background:var(--ha-card-background, var(--card-background-color, #fff
 .bar { display:flex; gap:3px; margin-top:8px; }
 .bar i { flex:1; height:8px; border-radius:3px; background:rgba(0,0,0,.09); }
 .bar i.on { background:#f0a400; }
+ha-card { display:block; container-type:inline-size; }
+@container (max-width: 380px) {
+  .val { font-size:25px; } .val.sm { font-size:19px; } .lbl { font-size:12.5px; } .pill { font-size:14px; }
+  .head .s { display:none; }
+  .tiles { gap:8px; } .tile { padding:10px 12px; } .tile .v { font-size:22px; } .tile .sub { font-size:11px; }
+}
 `;
 
     this.innerHTML = "";
@@ -605,12 +611,354 @@ if (!customElements.get("house-energy-card-editor")) {
 if (!customElements.get("house-energy-card")) {
   customElements.define("house-energy-card", HouseEnergyCard);
 }
+// =====================================================================
+// House Power Graph Card — one calendar day of energy, 15-minute bars.
+// Above zero: where it came from (solar, grid import).
+// Below zero: where it went (home use, export).
+// =====================================================================
+const HPG_COL = { solar: "#f0a400", imp: "#8d96a0", home: "#3d7fd9", exp: "#9fb0a3" };
+
+class HousePowerGraphCard extends HTMLElement {
+  setConfig(config) {
+    if (!config.solar || !config.grid) throw new Error("solar and grid entities are required");
+    this._config = { title: "Energy today", ...config };
+    this._dayOffset = this._dayOffset || 0;
+    this._show = this._show || { solar: true, home: true, grid: true };
+    this._bars = null;
+    this._built = false;
+    if (this._hass) this.hass = this._hass;
+  }
+  getCardSize() { return 7; }
+  getGridOptions() { return { columns: 12, rows: "auto", min_columns: 6 }; }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._built) this._build();
+    // today refreshes every 5 minutes; past days once
+    if (!this._bars || (this._dayOffset === 0 && Date.now() - this._fetchedAt > 5 * 60 * 1000)) this._fetch();
+  }
+
+  _dayStart(offset) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() + offset);
+    return d;
+  }
+  _fmtKwh(v) { return v === null || v === undefined ? "—" : `${v.toFixed(1)}`; }
+
+  async _fetch() {
+    this._fetchedAt = Date.now();
+    const c = this._config;
+    const start = this._dayStart(this._dayOffset);
+    const end = this._dayStart(this._dayOffset + 1);
+    const token = (this._token = Symbol());
+    let r = {}, tot = {};
+    try {
+      r = await this._hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: [c.solar, c.grid], period: "5minute", types: ["mean"], units: { power: "kW" },
+      });
+    } catch (e) { r = {}; }
+    const ids = [c.production_total, c.import_total, c.export_total].filter(Boolean);
+    if (ids.length) {
+      try {
+        tot = await this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: start.toISOString(), end_time: end.toISOString(),
+          statistic_ids: ids, period: "day", types: ["change"], units: { energy: "kWh" },
+        });
+      } catch (e) { tot = {}; }
+    }
+    if (token !== this._token) return;   // a newer request (day changed) superseded this one
+
+    // 96 quarter-hour buckets of kWh
+    const bars = Array.from({ length: 96 }, (_, i) => ({ t: start.getTime() + i * 900000, n: 0, solar: 0, imp: 0, home: 0, exp: 0 }));
+    const solar = new Map((r[c.solar] || []).map(p => [+new Date(p.start), p.mean]));
+    (r[c.grid] || []).forEach(p => {
+      const t = +new Date(p.start);
+      const i = Math.floor((t - start.getTime()) / 900000);
+      if (i < 0 || i > 95 || typeof p.mean !== "number") return;
+      const s = Math.max(0, solar.get(t) ?? 0), g = p.mean;
+      const k = 5 / 60;                              // kW over 5 minutes → kWh
+      const b = bars[i];
+      b.n++;
+      b.solar += s * k;
+      b.imp += Math.max(0, g) * k;
+      b.exp += Math.max(0, -g) * k;
+      b.home += Math.max(0, s + g) * k;
+    });
+    this._bars = bars;
+
+    const sum = (f) => bars.reduce((a, b) => a + f(b), 0);
+    const pick = (id, f) => (id && tot[id] && tot[id][0] && typeof tot[id][0].change === "number") ? tot[id][0].change : sum(f);
+    const prod = pick(c.production_total, b => b.solar);
+    const imp = pick(c.import_total, b => b.imp);
+    const exp = pick(c.export_total, b => b.exp);
+    this._totals = { prod, imp, exp, used: Math.max(0, prod - exp + imp) };
+    this._render();
+  }
+
+  _build() {
+    const css = `
+:host { display:block; }
+ha-card { padding:14px 16px 12px; }
+.head { display:flex; align-items:center; justify-content:space-between; }
+.t { font-size:16px; color:var(--primary-text-color, #212121); }
+.nav { display:flex; align-items:center; gap:2px; font-size:13px; color:var(--secondary-text-color, #727272); }
+.nav button { all:unset; cursor:pointer; width:26px; height:26px; display:grid; place-items:center; border-radius:50%; font-size:18px; line-height:1; color:var(--primary-text-color, #212121); }
+.nav button:hover { background:rgba(127,127,127,.12); }
+.nav button[disabled] { opacity:.25; pointer-events:none; }
+.nav .d { min-width:92px; text-align:center; }
+.sum { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; margin:14px 0 8px; }
+.col { display:flex; flex-direction:column; gap:12px; }
+.col.r { align-items:flex-end; text-align:right; }
+.fig .v { font-size:22px; color:var(--primary-text-color, #212121); line-height:1.1; }
+.fig .v small { font-size:12px; color:var(--secondary-text-color, #727272); margin-left:2px; }
+.fig .k { font-size:12px; color:var(--secondary-text-color, #727272); display:flex; align-items:center; gap:5px; }
+.col.r .fig .k { justify-content:flex-end; }
+.fig .k i { width:8px; height:8px; border-radius:2px; display:inline-block; }
+.net { background:rgba(127,127,127,.1); border-radius:10px; padding:6px 10px; }
+.ring { position:relative; width:118px; height:118px; }
+.ring svg { width:100%; height:100%; transform:rotate(-90deg); }
+.ring .c { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+.ring .c .v { font-size:22px; color:${HPG_COL.home}; line-height:1.1; }
+.ring .c .v small { font-size:12px; margin-left:1px; }
+.ring .c .k { font-size:11px; color:var(--secondary-text-color, #727272); }
+.ring .c .p { font-size:11px; color:var(--secondary-text-color, #727272); margin-top:2px; }
+svg.chart { width:100%; display:block; touch-action:pan-y; }
+.gl { stroke:var(--divider-color, rgba(0,0,0,.08)); stroke-width:1; }
+.zero { stroke:var(--secondary-text-color, #727272); stroke-opacity:.5; stroke-width:1; }
+.ax { font:10px system-ui, sans-serif; fill:var(--secondary-text-color, #727272); }
+.nowl { stroke:var(--secondary-text-color, #727272); stroke-dasharray:2 3; stroke-width:1; }
+.cursor { fill:rgba(127,127,127,.12); }
+.tip { font:11px system-ui, sans-serif; fill:var(--primary-text-color, #212121); }
+.tip-bg { fill:var(--ha-card-background, var(--card-background-color, #fff)); stroke:var(--divider-color, rgba(0,0,0,.12)); }
+.chips { display:flex; justify-content:center; gap:8px; margin-top:8px; flex-wrap:wrap; }
+.chip { all:unset; cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:5px 10px; border-radius:999px;
+  border:1px solid var(--divider-color, rgba(0,0,0,.12)); color:var(--primary-text-color, #212121); }
+.chip i { width:9px; height:9px; border-radius:50%; display:inline-block; }
+.chip.off { opacity:.4; }
+.chip.off i { background:transparent !important; box-shadow:inset 0 0 0 1.5px var(--secondary-text-color, #727272); }
+ha-card { display:block; container-type:inline-size; }
+.net .k { white-space:nowrap; }
+@container (max-width: 380px) {
+  .sum { gap:6px; }
+  .ring { width:96px; height:96px; }
+  .ring .c .v { font-size:18px; } .ring .c .k, .ring .c .p { font-size:10px; }
+  .fig .v { font-size:19px; } .fig .k { font-size:11px; }
+  .net { padding:5px 8px; }
+  .ax { font-size:12.5px; } .tip { font-size:13px; }
+  .chip { padding:4px 9px; font-size:11.5px; }
+}
+`;
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${css}</style>
+<ha-card>
+  <div class="head">
+    <span class="t">${this._config.title}</span>
+    <span class="nav"><button id="prev" title="Previous day">‹</button><span class="d" id="day"></span><button id="next" title="Next day">›</button></span>
+  </div>
+  <div class="sum">
+    <div class="col">
+      <div class="fig"><div class="v" id="f-imp">—<small>kWh</small></div><div class="k"><i style="background:${HPG_COL.imp}"></i>Imported</div></div>
+      <div class="fig"><div class="v" id="f-prod">—<small>kWh</small></div><div class="k"><i style="background:${HPG_COL.solar}"></i>Produced</div></div>
+    </div>
+    <div class="ring">
+      <svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="17" fill="none" stroke="${HPG_COL.imp}" stroke-width="4"/>
+        <circle id="ring-solar" cx="21" cy="21" r="17" fill="none" stroke="${HPG_COL.solar}" stroke-width="4" stroke-dasharray="0 106.8" stroke-linecap="butt"/></svg>
+      <div class="c"><div class="v" id="f-used">—<small>kWh</small></div><div class="k">Consumed</div><div class="p" id="f-share"></div></div>
+    </div>
+    <div class="col r">
+      <div class="fig"><div class="v" id="f-exp">—<small>kWh</small></div><div class="k"><i style="background:${HPG_COL.exp}"></i>Exported</div></div>
+      <div class="fig net"><div class="v" id="f-net">—<small>kWh</small></div><div class="k" id="f-netk">Net</div></div>
+    </div>
+  </div>
+  <svg class="chart" id="chart" viewBox="0 0 400 206"></svg>
+  <div class="chips">
+    <button class="chip" data-s="solar"><i style="background:${HPG_COL.solar}"></i>Produced</button>
+    <button class="chip" data-s="home"><i style="background:${HPG_COL.home}"></i>Consumed</button>
+    <button class="chip" data-s="grid"><i style="background:${HPG_COL.imp}"></i>Grid</button>
+  </div>
+</ha-card>`;
+    this._root = root;
+    const $ = (id) => root.getElementById(id);
+    $("prev").addEventListener("click", () => this._go(-1));
+    $("next").addEventListener("click", () => this._go(1));
+    root.querySelectorAll(".chip").forEach(ch => ch.addEventListener("click", () => {
+      const s = ch.dataset.s; this._show[s] = !this._show[s]; this._render();
+    }));
+    const svg = $("chart");
+    svg.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect();
+      this._hoverX = ((e.clientX - r.left) / r.width) * 400; this._render();
+    });
+    svg.addEventListener("pointerleave", () => { this._hoverX = null; this._render(); });
+    this._built = true;
+  }
+
+  _go(step) {
+    const n = this._dayOffset + step;
+    if (n > 0) return;
+    this._dayOffset = n;
+    this._bars = null;
+    this._render();
+    this._fetch();
+  }
+
+  _render() {
+    if (!this._built) return;
+    const $ = (id) => this._root.getElementById(id);
+    const day = this._dayStart(this._dayOffset);
+    $("day").textContent = this._dayOffset === 0 ? "Today" : this._dayOffset === -1 ? "Yesterday"
+      : day.toLocaleDateString(this._hass?.locale?.language || "en-AU", { weekday: "short", day: "numeric", month: "short" });
+    $("next").disabled = this._dayOffset >= 0;
+    this._root.querySelectorAll(".chip").forEach(ch => ch.classList.toggle("off", !this._show[ch.dataset.s]));
+
+    const T = this._totals;
+    const kwh = (v) => `${this._fmtKwh(v)}<small>kWh</small>`;
+    if (T && this._bars) {
+      $("f-imp").innerHTML = kwh(T.imp); $("f-prod").innerHTML = kwh(T.prod);
+      $("f-exp").innerHTML = kwh(T.exp); $("f-used").innerHTML = kwh(T.used);
+      const net = T.exp - T.imp;
+      $("f-net").innerHTML = kwh(Math.abs(net));
+      $("f-netk").textContent = net >= 0 ? "Net exported" : "Net imported";
+      const share = T.used > 0 ? Math.max(0, Math.min(1, (T.prod - T.exp) / T.used)) : 0;
+      $("ring-solar").setAttribute("stroke-dasharray", `${(share * 106.8).toFixed(1)} 106.8`);
+      $("f-share").textContent = `${Math.round(share * 100)}% solar`;
+    } else {
+      ["f-imp", "f-prod", "f-exp", "f-used", "f-net"].forEach(id => $(id).innerHTML = kwh(null));
+      $("f-share").textContent = "";
+    }
+    this._drawChart();
+  }
+
+  _drawChart() {
+    const svg = this._root.getElementById("chart");
+    const W = 400, H = 206, L = 34, R = 4, T = 18, B = 20;
+    const bars = this._bars;
+    if (!bars) { svg.innerHTML = `<text class="ax" x="${W / 2}" y="${H / 2}" text-anchor="middle">Loading…</text>`; return; }
+    const sh = this._show;
+    const up = (b) => (sh.solar ? b.solar : 0) + (sh.grid ? b.imp : 0);
+    const dn = (b) => (sh.home ? b.home : 0) + (sh.grid ? b.exp : 0);
+    const peak = Math.max(0.1, ...bars.map(b => Math.max(up(b), dn(b))));
+    const steps = [0.1, 0.25, 0.5, 1, 2];
+    const step = steps.find(s => peak / s <= 3) || 2;
+    const m = Math.ceil(peak / step) * step;
+    const Y = (v) => T + ((m - v) / (2 * m)) * (H - T - B);
+    const bw = (W - L - R) / 96;
+    const X = (i) => L + i * bw;
+
+    let o = "";
+    for (let v = -m; v <= m + 1e-9; v += step) {
+      o += `<line class="gl" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/>`;
+      o += `<text class="ax" x="${L - 5}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${Math.abs(v) < 1e-9 ? "0" : Math.abs(v).toFixed(step < 0.5 ? 2 : step < 1 ? 1 : 0)}</text>`;
+    }
+    o += `<text class="ax" x="${L - 5}" y="8" text-anchor="end">kWh</text>`;
+
+    const rect = (i, y0, y1, col) => {
+      if (Math.abs(y1 - y0) < 0.05) return "";
+      const top = Math.min(y0, y1);
+      return `<rect x="${(X(i) + bw * 0.15).toFixed(2)}" y="${top.toFixed(1)}" width="${(bw * 0.7).toFixed(2)}" height="${Math.abs(y1 - y0).toFixed(1)}" fill="${col}"/>`;
+    };
+    bars.forEach((b, i) => {
+      if (!b.n) return;
+      let a = 0;                                       // stack above zero: solar, then import
+      if (sh.solar) { o += rect(i, Y(a), Y(a + b.solar), HPG_COL.solar); a += b.solar; }
+      if (sh.grid) { o += rect(i, Y(a), Y(a + b.imp), HPG_COL.imp); }
+      let z = 0;                                       // stack below zero: home use, then export
+      if (sh.home) { o += rect(i, Y(-z), Y(-(z + b.home)), HPG_COL.home); z += b.home; }
+      if (sh.grid) { o += rect(i, Y(-z), Y(-(z + b.exp)), HPG_COL.exp); }
+    });
+    o += `<line class="zero" x1="${L}" x2="${W - R}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}"/>`;
+
+    // hour labels from Date objects (12am, 3, 6, 9, 12pm …)
+    const d0 = this._dayStart(this._dayOffset);
+    for (let h = 0; h < 24; h += 3) {
+      const d = new Date(d0); d.setHours(h);
+      const i = Math.round((d.getTime() - d0.getTime()) / 900000);
+      const lbl = h === 0 ? "12am" : h === 12 ? "12pm" : String(h % 12);
+      o += `<text class="ax" x="${X(i).toFixed(1)}" y="${H - 5}" text-anchor="${h === 0 ? "start" : "middle"}">${lbl}</text>`;
+    }
+    if (this._dayOffset === 0) {
+      const x = L + ((Date.now() - d0.getTime()) / 86400000) * (W - L - R);
+      o += `<line class="nowl" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${T}" y2="${H - B}"/>`;
+    }
+
+    if (this._hoverX !== null && this._hoverX !== undefined) {
+      const i = Math.max(0, Math.min(95, Math.floor((this._hoverX - L) / bw)));
+      const b = bars[i];
+      if (b && b.n) {
+        const tm = new Date(b.t), hh = tm.getHours(), mm = String(tm.getMinutes()).padStart(2, "0");
+        const rows = [`${hh % 12 || 12}:${mm}${hh < 12 ? "am" : "pm"}`,
+          `Produced ${b.solar.toFixed(2)} kWh`, `Consumed ${b.home.toFixed(2)} kWh`,
+          b.imp >= b.exp ? `Imported ${b.imp.toFixed(2)} kWh` : `Exported ${b.exp.toFixed(2)} kWh`];
+        const tw = 124, th = rows.length * 14 + 8;
+        const tx = X(i) + tw + 10 > W ? X(i) - tw - 4 : X(i) + bw + 4;
+        o = `<rect class="cursor" x="${X(i).toFixed(1)}" y="${T}" width="${bw.toFixed(2)}" height="${H - T - B}"/>` + o +
+          `<rect class="tip-bg" x="${tx.toFixed(1)}" y="${T}" width="${tw}" height="${th}" rx="6"/>` +
+          rows.map((r, k) => `<text class="tip" x="${(tx + 8).toFixed(1)}" y="${T + 17 + k * 14}" ${k === 0 ? 'style="font-weight:600"' : ""}>${r}</text>`).join("");
+      }
+    }
+    svg.innerHTML = o;
+  }
+
+  static getConfigElement() { return document.createElement("house-power-graph-card-editor"); }
+  static getStubConfig(hass) {
+    const s = HouseEnergyCard.getStubConfig(hass);
+    const out = { title: "Energy today" };
+    ["solar", "grid", "production_total", "import_total", "export_total"].forEach(k => { if (s[k]) out[k] = s[k]; });
+    return out;
+  }
+}
+
+const HPG_SCHEMA = [
+  { name: "title", selector: { text: {} } },
+  { name: "solar", required: true, selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "grid", required: true, selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "today", type: "expandable", flatten: true, title: "Daily totals (optional, more exact)", schema: [
+    { name: "production_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+    { name: "import_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+    { name: "export_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+  ] },
+];
+const HPG_LABELS = {
+  title: "Title", solar: "Solar production power", grid: "Grid net power (+ import, − export)",
+  production_total: "Solar energy total", import_total: "Grid import energy total", export_total: "Grid export energy total",
+};
+class HousePowerGraphCardEditor extends HouseEnergyCardEditor {
+  _render() {
+    if (!this._form) {
+      super._render();
+      this._form.computeLabel = (s) => HPG_LABELS[s.name] || s.name;
+    }
+    this._form.hass = this._hass;
+    this._form.schema = HPG_SCHEMA;
+    this._form.data = this._config;
+  }
+}
+if (!customElements.get("house-power-graph-card")) {
+  customElements.define("house-power-graph-card", HousePowerGraphCard);
+}
+if (!customElements.get("house-power-graph-card-editor")) {
+  customElements.define("house-power-graph-card-editor", HousePowerGraphCardEditor);
+}
+
 window.customCards = window.customCards || [];
 if (!window.customCards.find(c => c.type === "house-energy-card")) {
   window.customCards.push({
     type: "house-energy-card",
     name: "House Energy Card",
     description: "Isometric house view of solar, grid, home and big loads with live flows.",
+    preview: true,
+    documentationURL: "https://github.com/mycrouch/house-energy-card",
+  });
+}
+if (!window.customCards.find(c => c.type === "house-power-graph-card")) {
+  window.customCards.push({
+    type: "house-power-graph-card",
+    name: "House Power Graph Card",
+    description: "A day of energy in 15-minute bars: where it came from above the line, where it went below, with daily totals.",
     preview: true,
     documentationURL: "https://github.com/mycrouch/house-energy-card",
   });
