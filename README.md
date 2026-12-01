@@ -25,14 +25,13 @@ The same file also provides a companion card: one calendar day of energy in 15-m
 | ![Day view](images/day-view.png) | ![Day view, narrow](images/day-view-narrow.png) |
 
 - **Daily summary.** Imported and Produced flow into a Consumed ring, coloured by how much came from solar, with Exported and net export or import beside it.
-- **Any day.** Arrows step back through previous days. Today's bars stop at the current time.
+- **Any day.** Arrows step back through previous days, and the title follows (Energy today, then Energy). Today's bars stop at the last complete quarter-hour.
 - **Series toggles.** Tap Produced, Consumed or Grid to show or hide them.
 - **Touch for detail.** Hover or touch a bar for that quarter-hour's figures.
 - **Exact totals.** Point it at your cumulative energy sensors and the totals match the Energy dashboard. Without them it adds up the 15-minute readings.
 
 ```yaml
 type: custom:house-power-graph-card
-title: Energy today
 solar: sensor.envoy_current_power_production
 grid: sensor.envoy_current_net_power_consumption
 production_total: sensor.envoy_lifetime_energy_production

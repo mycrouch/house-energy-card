@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.1.0";
+const HEC_VERSION = "1.1.1";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -621,7 +621,7 @@ const HPG_COL = { solar: "#f0a400", imp: "#8d96a0", home: "#3d7fd9", exp: "#9fb0
 class HousePowerGraphCard extends HTMLElement {
   setConfig(config) {
     if (!config.solar || !config.grid) throw new Error("solar and grid entities are required");
-    this._config = { title: "Energy today", ...config };
+    this._config = { ...config };
     this._dayOffset = this._dayOffset || 0;
     this._show = this._show || { solar: true, home: true, grid: true };
     this._bars = null;
@@ -652,7 +652,7 @@ class HousePowerGraphCard extends HTMLElement {
     const start = this._dayStart(this._dayOffset);
     const end = this._dayStart(this._dayOffset + 1);
     const token = (this._token = Symbol());
-    let r = {}, tot = {};
+    let r = {};
     try {
       r = await this._hass.callWS({
         type: "recorder/statistics_during_period",
@@ -660,16 +660,21 @@ class HousePowerGraphCard extends HTMLElement {
         statistic_ids: [c.solar, c.grid], period: "5minute", types: ["mean"], units: { power: "kW" },
       });
     } catch (e) { r = {}; }
-    const ids = [c.production_total, c.import_total, c.export_total].filter(Boolean);
-    if (ids.length) {
+    // Daily totals: statistic_during_period includes the part-hour since the last
+    // hourly statistic, so today's figures run right up to now (period "day" stops
+    // at the last full hour).
+    const total = async (id) => {
+      if (!id) return null;
       try {
-        tot = await this._hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: start.toISOString(), end_time: end.toISOString(),
-          statistic_ids: ids, period: "day", types: ["change"], units: { energy: "kWh" },
+        const v = await this._hass.callWS({
+          type: "recorder/statistic_during_period", statistic_id: id,
+          fixed_period: { start_time: start.toISOString(), end_time: end.toISOString() },
+          types: ["change"], units: { energy: "kWh" },
         });
-      } catch (e) { tot = {}; }
-    }
+        return typeof v.change === "number" ? v.change : null;
+      } catch (e) { return null; }
+    };
+    const [tProd, tImp, tExp] = await Promise.all([total(c.production_total), total(c.import_total), total(c.export_total)]);
     if (token !== this._token) return;   // a newer request (day changed) superseded this one
 
     // 96 quarter-hour buckets of kWh
@@ -691,10 +696,14 @@ class HousePowerGraphCard extends HTMLElement {
     this._bars = bars;
 
     const sum = (f) => bars.reduce((a, b) => a + f(b), 0);
-    const pick = (id, f) => (id && tot[id] && tot[id][0] && typeof tot[id][0].change === "number") ? tot[id][0].change : sum(f);
-    const prod = pick(c.production_total, b => b.solar);
-    const imp = pick(c.import_total, b => b.imp);
-    const exp = pick(c.export_total, b => b.exp);
+    const prod = tProd ?? sum(b => b.solar);
+    const imp = tImp ?? sum(b => b.imp);
+    const exp = tExp ?? sum(b => b.exp);
+    // hide the quarter-hour still in progress (it would draw as a short stub)
+    if (this._dayOffset === 0) {
+      const cur = Math.floor((Date.now() - start.getTime()) / 900000);
+      if (bars[cur]) bars[cur].n = 0;
+    }
     this._totals = { prod, imp, exp, used: Math.max(0, prod - exp + imp) };
     this._render();
   }
@@ -719,11 +728,11 @@ ha-card { padding:14px 16px 12px; }
 .col.r .fig .k { justify-content:flex-end; }
 .fig .k i { width:8px; height:8px; border-radius:2px; display:inline-block; }
 .net { background:rgba(127,127,127,.1); border-radius:10px; padding:6px 10px; }
-.ring { position:relative; width:118px; height:118px; }
+.ring { position:relative; width:124px; height:124px; }
 .ring svg { width:100%; height:100%; transform:rotate(-90deg); }
-.ring .c { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
-.ring .c .v { font-size:22px; color:${HPG_COL.home}; line-height:1.1; }
-.ring .c .v small { font-size:12px; margin-left:1px; }
+.ring .c { position:absolute; inset:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+.ring .c .v { font-size:20px; color:${HPG_COL.home}; line-height:1.1; white-space:nowrap; }
+.ring .c .v small { font-size:11px; margin-left:2px; }
 .ring .c .k { font-size:11px; color:var(--secondary-text-color, #727272); }
 .ring .c .p { font-size:11px; color:var(--secondary-text-color, #727272); margin-top:2px; }
 svg.chart { width:100%; display:block; touch-action:pan-y; }
@@ -744,8 +753,9 @@ ha-card { display:block; container-type:inline-size; }
 .net .k { white-space:nowrap; }
 @container (max-width: 380px) {
   .sum { gap:6px; }
-  .ring { width:96px; height:96px; }
-  .ring .c .v { font-size:18px; } .ring .c .k, .ring .c .p { font-size:10px; }
+  .ring { width:104px; height:104px; }
+  .ring .c { inset:13px; }
+  .ring .c .v { font-size:16px; } .ring .c .k, .ring .c .p { font-size:10px; }
   .fig .v { font-size:19px; } .fig .k { font-size:11px; }
   .net { padding:5px 8px; }
   .ax { font-size:12.5px; } .tip { font-size:13px; }
@@ -756,7 +766,7 @@ ha-card { display:block; container-type:inline-size; }
     root.innerHTML = `<style>${css}</style>
 <ha-card>
   <div class="head">
-    <span class="t">${this._config.title}</span>
+    <span class="t" id="title"></span>
     <span class="nav"><button id="prev" title="Previous day">‹</button><span class="d" id="day"></span><button id="next" title="Next day">›</button></span>
   </div>
   <div class="sum">
@@ -765,8 +775,8 @@ ha-card { display:block; container-type:inline-size; }
       <div class="fig"><div class="v" id="f-prod">—<small>kWh</small></div><div class="k"><i style="background:${HPG_COL.solar}"></i>Produced</div></div>
     </div>
     <div class="ring">
-      <svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="17" fill="none" stroke="${HPG_COL.imp}" stroke-width="4"/>
-        <circle id="ring-solar" cx="21" cy="21" r="17" fill="none" stroke="${HPG_COL.solar}" stroke-width="4" stroke-dasharray="0 106.8" stroke-linecap="butt"/></svg>
+      <svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="18.5" fill="none" stroke="${HPG_COL.imp}" stroke-width="3"/>
+        <circle id="ring-solar" cx="21" cy="21" r="18.5" fill="none" stroke="${HPG_COL.solar}" stroke-width="3" stroke-dasharray="0 116.2" stroke-linecap="butt"/></svg>
       <div class="c"><div class="v" id="f-used">—<small>kWh</small></div><div class="k">Consumed</div><div class="p" id="f-share"></div></div>
     </div>
     <div class="col r">
@@ -813,18 +823,20 @@ ha-card { display:block; container-type:inline-size; }
     $("day").textContent = this._dayOffset === 0 ? "Today" : this._dayOffset === -1 ? "Yesterday"
       : day.toLocaleDateString(this._hass?.locale?.language || "en-AU", { weekday: "short", day: "numeric", month: "short" });
     $("next").disabled = this._dayOffset >= 0;
+    $("title").textContent = this._config.title || (this._dayOffset === 0 ? "Energy today" : "Energy");
     this._root.querySelectorAll(".chip").forEach(ch => ch.classList.toggle("off", !this._show[ch.dataset.s]));
 
     const T = this._totals;
     const kwh = (v) => `${this._fmtKwh(v)}<small>kWh</small>`;
     if (T && this._bars) {
       $("f-imp").innerHTML = kwh(T.imp); $("f-prod").innerHTML = kwh(T.prod);
+      $("f-used").style.fontSize = T.used >= 100 ? "0.8em" : "";
       $("f-exp").innerHTML = kwh(T.exp); $("f-used").innerHTML = kwh(T.used);
       const net = T.exp - T.imp;
       $("f-net").innerHTML = kwh(Math.abs(net));
       $("f-netk").textContent = net >= 0 ? "Net exported" : "Net imported";
       const share = T.used > 0 ? Math.max(0, Math.min(1, (T.prod - T.exp) / T.used)) : 0;
-      $("ring-solar").setAttribute("stroke-dasharray", `${(share * 106.8).toFixed(1)} 106.8`);
+      $("ring-solar").setAttribute("stroke-dasharray", `${(share * 116.2).toFixed(1)} 116.2`);
       $("f-share").textContent = `${Math.round(share * 100)}% solar`;
     } else {
       ["f-imp", "f-prod", "f-exp", "f-used", "f-net"].forEach(id => $(id).innerHTML = kwh(null));
@@ -906,7 +918,7 @@ ha-card { display:block; container-type:inline-size; }
   static getConfigElement() { return document.createElement("house-power-graph-card-editor"); }
   static getStubConfig(hass) {
     const s = HouseEnergyCard.getStubConfig(hass);
-    const out = { title: "Energy today" };
+    const out = {};
     ["solar", "grid", "production_total", "import_total", "export_total"].forEach(k => { if (s[k]) out[k] = s[k]; });
     return out;
   }
