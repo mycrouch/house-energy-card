@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.3.0";
+const HEC_VERSION = "1.3.1";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -1029,8 +1029,7 @@ class HouseSolarCard extends HTMLElement {
     this._fetchedAt = Date.now();
     const c = this._config, ids = this._panels().map(p => p.entity);
     const start = new Date(); start.setHours(0, 0, 0, 0);
-    const now = new Date();
-    const out = { panels: {}, total: null };
+    const out = { panels: {} };
     try {
       const r = await this._hass.callWS({
         type: "recorder/statistics_during_period", start_time: start.toISOString(),
@@ -1038,15 +1037,6 @@ class HouseSolarCard extends HTMLElement {
       });
       ids.forEach(id => { out.panels[id] = (r[id] || []).reduce((s, p) => s + (typeof p.mean === "number" ? p.mean / 12000 : 0), 0); });
     } catch (e) { /* no stats: note stays hidden */ }
-    if (c.production_total) {
-      try {
-        const r = await this._hass.callWS({
-          type: "recorder/statistic_during_period", statistic_id: c.production_total,
-          fixed_period: { start_time: start.toISOString(), end_time: now.toISOString() }, types: ["change"], units: { energy: "kWh" },
-        });
-        if (typeof r.change === "number") out.total = r.change;
-      } catch (e) { /* fall back to summed panels */ }
-    }
     this._today = out;
     this._render();
   }
@@ -1058,10 +1048,7 @@ class HouseSolarCard extends HTMLElement {
       ha-card{display:block;container-type:inline-size;padding:14px 16px 16px;color:var(--primary-text-color,#212121)}
       .head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
       .t{font-size:16px}.sub{font-size:12px;color:var(--secondary-text-color,#727272)}
-      .figs{display:flex;gap:22px;margin:10px 0 14px;align-items:flex-end}
-      .k{font-size:12px;color:var(--secondary-text-color,#727272)}
-      .big{font-size:30px;line-height:1.1}.big small,.f2 small{font-size:12px;color:var(--secondary-text-color,#727272);margin-left:3px}
-      .f2{font-size:17px}
+      .head{margin-bottom:12px}
       .roof{display:grid;gap:6px;padding:10px;border-radius:12px;background:linear-gradient(180deg,#e9ecef,#dfe3e7)}
       .p{all:unset;position:relative;aspect-ratio:1/1.55;border-radius:5px;overflow:hidden;cursor:pointer;background:#1d2735;
         box-shadow:inset 0 0 0 1.5px #c9ced4,0 1px 2px rgba(0,0,0,.15);-webkit-tap-highlight-color:transparent}
@@ -1083,15 +1070,10 @@ class HouseSolarCard extends HTMLElement {
       .note{display:flex;gap:7px;margin-top:10px;font-size:12.5px;line-height:1.35;color:#a5480f;background:rgba(242,107,42,.08);border-radius:10px;padding:8px 10px}
       .note[hidden]{display:none}
       .note svg{flex:none;width:16px;height:16px;margin-top:1px}
-      @container (max-width:340px){.roof{gap:4px;padding:7px}.w{font-size:11.5px;bottom:4px}.w small,.n,.md{display:none}.big{font-size:26px}.figs{gap:14px}.scale i{width:40px}}
+      @container (max-width:340px){.roof{gap:4px;padding:7px}.w{font-size:11.5px;bottom:4px}.w small,.n,.md{display:none}.scale i{width:40px}}
     </style>
     <ha-card>
       <div class="head"><span class="t" id="title"></span><span class="sub" id="count"></span></div>
-      <div class="figs">
-        <div><div class="k">Producing</div><div class="big" id="now"></div></div>
-        <div><div class="k">Today</div><div class="f2" id="today"></div></div>
-        <div><div class="k">Per panel</div><div class="f2" id="avg"></div></div>
-      </div>
       <div class="roof" id="roof"></div>
       <div class="legend"><span class="scale">0<i></i><span id="max"></span></span><span id="range"></span></div>
       <div class="note" id="note" hidden><svg viewBox="0 0 24 24"><path fill="#f26b2a" d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2 1 21z"/></svg><span id="note-t"></span></div>
@@ -1147,10 +1129,6 @@ class HouseSolarCard extends HTMLElement {
     });
 
     $("count").textContent = `${ps.length} × microinverters`;
-    $("now").innerHTML = total >= 1000 ? `${(total / 1000).toFixed(2)}<small>kW</small>` : `${Math.round(total)}<small>W</small>`;
-    const kwh = today ? (today.total !== null ? today.total : Object.values(today.panels).reduce((a, b) => a + b, 0)) : null;
-    $("today").innerHTML = kwh === null ? "—" : `${kwh.toFixed(1)}<small>kWh</small>`;
-    $("avg").innerHTML = live.length ? `${Math.round(total / live.length)}<small>W avg</small>` : "—";
     $("max").textContent = `${max} W`;
     $("range").innerHTML = live.length && total > 0
       ? `Range ${Math.round(Math.min(...live))}–${Math.round(Math.max(...live))} W<span class="md"> · ${live.length < ps.length ? `${ps.length - live.length} offline` : "all reporting"}</span>`
@@ -1170,14 +1148,12 @@ class HouseSolarCard extends HTMLElement {
 const HSC_SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "panels", required: true, selector: { entity: { multiple: true, domain: "sensor", device_class: "power" } } },
-  { name: "production_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
   { name: "columns", selector: { number: { mode: "box", min: 1, max: 12 } } },
   { name: "panel_max", selector: { number: { mode: "box", min: 50, max: 1000, step: 5, unit_of_measurement: "W" } } },
   { name: "low_threshold", selector: { number: { mode: "box", min: 3, max: 50, unit_of_measurement: "%" } } },
 ];
 const HSC_LABELS = {
-  title: "Title", panels: "Panel power sensors (roof order, left to right)", production_total: "Lifetime production (for today's kWh)",
-  columns: "Panels per row", panel_max: "Panel maximum output", low_threshold: "Flag panels this far below the others today",
+  title: "Title", panels: "Panel power sensors (roof order, left to right)", columns: "Panels per row", panel_max: "Panel maximum output", low_threshold: "Flag panels this far below the others today",
 };
 
 class HouseSolarCardEditor extends HTMLElement {
