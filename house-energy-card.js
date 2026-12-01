@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.2.0";
+const HEC_VERSION = "1.3.0";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -971,6 +971,249 @@ if (!customElements.get("house-power-graph-card-editor")) {
   customElements.define("house-power-graph-card-editor", HousePowerGraphCardEditor);
 }
 
+// =====================================================================
+// House Solar Card — every panel (microinverter) drawn on the roof.
+// Fill = live output against the panel's rating. Outline + note = panels
+// that have made noticeably less energy than the rest today.
+// =====================================================================
+class HouseSolarCard extends HTMLElement {
+  static getConfigElement() { return document.createElement("house-solar-card-editor"); }
+  static getStubConfig(hass) {
+    const panels = Object.keys((hass && hass.states) || {}).filter(id => /^sensor\.inverter_\d+$/.test(id));
+    return { type: "custom:house-solar-card", title: "Solar panels", panels, columns: 6, panel_max: 300 };
+  }
+
+  setConfig(config) {
+    if (!Array.isArray(config.panels) || !config.panels.length) throw new Error("house-solar-card: add at least one panel entity");
+    const norm = JSON.stringify({ ...config, type: undefined });
+    if (norm === this._norm) return;
+    this._norm = norm;
+    this._config = { columns: 6, panel_max: 300, low_threshold: 12, ...config };
+    this._built = false;
+    this._today = null;
+    this._lastKey = null;
+    if (this._hass) this.hass = this._hass;
+  }
+  getCardSize() { return 6; }
+  getGridOptions() { return { columns: 12, rows: "auto", min_columns: 6 }; }
+
+  _panels() {
+    return this._config.panels.map(p => (typeof p === "string" ? { entity: p } : p)).filter(p => p && p.entity);
+  }
+  _label(p) {
+    if (p.name) return p.name;
+    const st = this._hass.states[p.entity];
+    const fn = st && st.attributes.friendly_name ? st.attributes.friendly_name : p.entity.split(".")[1];
+    return fn.replace(/^(solar\s*)?(panel|inverter)\s*/i, "").trim() || fn;
+  }
+  _watts(id) {
+    const st = this._hass.states[id];
+    if (!st || ["unavailable", "unknown", ""].includes(st.state)) return null;
+    let v = parseFloat(st.state);
+    if (isNaN(v)) return null;
+    if (String(st.attributes.unit_of_measurement || "").toLowerCase() === "kw") v *= 1000;
+    return Math.max(0, v);
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    if (!this._built) { this._build(); this._built = true; }
+    const ps = this._panels();
+    const key = JSON.stringify(ps.map(p => this._watts(p.entity)));
+    if (key !== this._lastKey) { this._lastKey = key; this._render(); }
+    if (Date.now() - (this._fetchedAt || 0) > 10 * 60 * 1000) this._fetch();
+  }
+
+  async _fetch() {
+    this._fetchedAt = Date.now();
+    const c = this._config, ids = this._panels().map(p => p.entity);
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const now = new Date();
+    const out = { panels: {}, total: null };
+    try {
+      const r = await this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: start.toISOString(),
+        statistic_ids: ids, period: "5minute", types: ["mean"], units: { power: "W" },
+      });
+      ids.forEach(id => { out.panels[id] = (r[id] || []).reduce((s, p) => s + (typeof p.mean === "number" ? p.mean / 12000 : 0), 0); });
+    } catch (e) { /* no stats: note stays hidden */ }
+    if (c.production_total) {
+      try {
+        const r = await this._hass.callWS({
+          type: "recorder/statistic_during_period", statistic_id: c.production_total,
+          fixed_period: { start_time: start.toISOString(), end_time: now.toISOString() }, types: ["change"], units: { energy: "kWh" },
+        });
+        if (typeof r.change === "number") out.total = r.change;
+      } catch (e) { /* fall back to summed panels */ }
+    }
+    this._today = out;
+    this._render();
+  }
+
+  _build() {
+    const root = this.shadowRoot || this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>
+      :host{display:block}
+      ha-card{display:block;container-type:inline-size;padding:14px 16px 16px;color:var(--primary-text-color,#212121)}
+      .head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+      .t{font-size:16px}.sub{font-size:12px;color:var(--secondary-text-color,#727272)}
+      .figs{display:flex;gap:22px;margin:10px 0 14px;align-items:flex-end}
+      .k{font-size:12px;color:var(--secondary-text-color,#727272)}
+      .big{font-size:30px;line-height:1.1}.big small,.f2 small{font-size:12px;color:var(--secondary-text-color,#727272);margin-left:3px}
+      .f2{font-size:17px}
+      .roof{display:grid;gap:6px;padding:10px;border-radius:12px;background:linear-gradient(180deg,#e9ecef,#dfe3e7)}
+      .p{all:unset;position:relative;aspect-ratio:1/1.55;border-radius:5px;overflow:hidden;cursor:pointer;background:#1d2735;
+        box-shadow:inset 0 0 0 1.5px #c9ced4,0 1px 2px rgba(0,0,0,.15);-webkit-tap-highlight-color:transparent}
+      .cells{position:absolute;inset:3px;background:
+        linear-gradient(90deg,transparent 0 calc(33.3% - .5px),rgba(255,255,255,.13) calc(33.3% - .5px) calc(33.3% + .5px),transparent 0 calc(66.6% - .5px),rgba(255,255,255,.13) calc(66.6% - .5px) calc(66.6% + .5px),transparent 0),
+        repeating-linear-gradient(180deg,transparent 0 calc(16.66% - 1px),rgba(255,255,255,.13) calc(16.66% - 1px) 16.66%),
+        linear-gradient(160deg,#34465f 0%,#1d2735 55%,#18202b 100%)}
+      .glow{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(0deg,rgba(255,176,20,.95),rgba(255,176,20,.45) 75%,rgba(255,176,20,0));transition:height .8s,opacity .8s}
+      .sheen{position:absolute;inset:0;background:linear-gradient(125deg,rgba(255,255,255,.22),transparent 40%)}
+      .n{position:absolute;top:4px;left:6px;font-size:10px;color:rgba(255,255,255,.7)}
+      .w{position:absolute;left:0;right:0;bottom:6px;text-align:center;color:#fff;font-size:14px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+      .w small{font-size:10px;font-weight:400;opacity:.85;margin-left:1px}
+      .p.low{box-shadow:inset 0 0 0 2px #f26b2a,0 1px 2px rgba(0,0,0,.15)}
+      .p.low::after{content:"";position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:#f26b2a;box-shadow:0 0 0 2px rgba(255,255,255,.8)}
+      .p.off .w{color:rgba(255,255,255,.55)}
+      .legend{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:11.5px;color:var(--secondary-text-color,#727272);gap:10px}
+      .legend span{white-space:nowrap}
+      .scale{display:flex;align-items:center;gap:6px}.scale i{width:60px;height:6px;border-radius:3px;background:linear-gradient(90deg,#1d2735,#f0a400)}
+      .note{display:flex;gap:7px;margin-top:10px;font-size:12.5px;line-height:1.35;color:#a5480f;background:rgba(242,107,42,.08);border-radius:10px;padding:8px 10px}
+      .note[hidden]{display:none}
+      .note svg{flex:none;width:16px;height:16px;margin-top:1px}
+      @container (max-width:340px){.roof{gap:4px;padding:7px}.w{font-size:11.5px;bottom:4px}.w small,.n,.md{display:none}.big{font-size:26px}.figs{gap:14px}.scale i{width:40px}}
+    </style>
+    <ha-card>
+      <div class="head"><span class="t" id="title"></span><span class="sub" id="count"></span></div>
+      <div class="figs">
+        <div><div class="k">Producing</div><div class="big" id="now"></div></div>
+        <div><div class="k">Today</div><div class="f2" id="today"></div></div>
+        <div><div class="k">Per panel</div><div class="f2" id="avg"></div></div>
+      </div>
+      <div class="roof" id="roof"></div>
+      <div class="legend"><span class="scale">0<i></i><span id="max"></span></span><span id="range"></span></div>
+      <div class="note" id="note" hidden><svg viewBox="0 0 24 24"><path fill="#f26b2a" d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2 1 21z"/></svg><span id="note-t"></span></div>
+    </ha-card>`;
+    this._root = root;
+    const $ = (id) => root.getElementById(id);
+    this._$ = $;
+    $("title").textContent = this._config.title || "Solar panels";
+    const roof = $("roof");
+    roof.style.gridTemplateColumns = `repeat(${Math.max(1, this._config.columns || 6)},1fr)`;
+    this._els = this._panels().map(p => {
+      const b = document.createElement("button");
+      b.className = "p";
+      b.innerHTML = `<div class="cells"></div><div class="glow"></div><div class="sheen"></div><span class="n"></span><div class="w"></div>`;
+      b.addEventListener("click", () => {
+        const ev = new Event("hass-more-info", { bubbles: true, composed: true });
+        ev.detail = { entityId: p.entity };
+        this.dispatchEvent(ev);
+      });
+      roof.appendChild(b);
+      return b;
+    });
+  }
+
+  _render() {
+    if (!this._root) return;
+    const $ = this._$, c = this._config, ps = this._panels();
+    const max = c.panel_max || 300;
+    const w = ps.map(p => this._watts(p.entity));
+    const live = w.filter(v => v !== null);
+    const total = live.reduce((a, b) => a + b, 0);
+    const today = this._today;
+
+    // panels that made noticeably less energy than the median today
+    let low = [];
+    if (today && Object.keys(today.panels).length) {
+      const e = ps.map(p => today.panels[p.entity] || 0);
+      const sorted = [...e].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+      if (med > 0.15) low = e.map((v, i) => ({ i, v, pct: Math.round((1 - v / med) * 100) })).filter(x => x.pct >= (c.low_threshold || 12));
+    }
+    const lowSet = new Set(low.map(x => x.i));
+
+    ps.forEach((p, i) => {
+      const el = this._els[i], v = w[i];
+      el.title = `${this._label(p)}: ${v === null ? "unavailable" : Math.round(v) + " W"}`;
+      el.querySelector(".n").textContent = this._label(p);
+      el.querySelector(".w").innerHTML = v === null ? "—" : `${Math.round(v)}<small>W</small>`;
+      const g = el.querySelector(".glow");
+      g.style.height = `${v === null ? 0 : Math.min(100, (v / max) * 100).toFixed(0)}%`;
+      g.style.opacity = v ? (0.45 + 0.55 * Math.min(1, v / max)).toFixed(2) : 0;
+      el.classList.toggle("low", lowSet.has(i));
+      el.classList.toggle("off", !v);
+    });
+
+    $("count").textContent = `${ps.length} × microinverters`;
+    $("now").innerHTML = total >= 1000 ? `${(total / 1000).toFixed(2)}<small>kW</small>` : `${Math.round(total)}<small>W</small>`;
+    const kwh = today ? (today.total !== null ? today.total : Object.values(today.panels).reduce((a, b) => a + b, 0)) : null;
+    $("today").innerHTML = kwh === null ? "—" : `${kwh.toFixed(1)}<small>kWh</small>`;
+    $("avg").innerHTML = live.length ? `${Math.round(total / live.length)}<small>W avg</small>` : "—";
+    $("max").textContent = `${max} W`;
+    $("range").innerHTML = live.length && total > 0
+      ? `Range ${Math.round(Math.min(...live))}–${Math.round(Math.max(...live))} W<span class="md"> · ${live.length < ps.length ? `${ps.length - live.length} offline` : "all reporting"}</span>`
+      : live.length ? "Not producing" : "Panels offline";
+
+    const note = $("note");
+    if (low.length) {
+      const names = low.map(x => this._label(ps[x.i]));
+      const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+      const pcts = low.map(x => x.pct), lo = Math.min(...pcts), hi = Math.max(...pcts);
+      $("note-t").textContent = `${names.length > 1 ? "Panels" : "Panel"} ${list} ${names.length > 1 ? "have" : "has"} made ${lo === hi ? lo : `${lo}–${hi}`}% less than the others today. If it repeats, check for shading or dirt.`;
+      note.hidden = false;
+    } else note.hidden = true;
+  }
+}
+
+const HSC_SCHEMA = [
+  { name: "title", selector: { text: {} } },
+  { name: "panels", required: true, selector: { entity: { multiple: true, domain: "sensor", device_class: "power" } } },
+  { name: "production_total", selector: { entity: { domain: "sensor", device_class: "energy" } } },
+  { name: "columns", selector: { number: { mode: "box", min: 1, max: 12 } } },
+  { name: "panel_max", selector: { number: { mode: "box", min: 50, max: 1000, step: 5, unit_of_measurement: "W" } } },
+  { name: "low_threshold", selector: { number: { mode: "box", min: 3, max: 50, unit_of_measurement: "%" } } },
+];
+const HSC_LABELS = {
+  title: "Title", panels: "Panel power sensors (roof order, left to right)", production_total: "Lifetime production (for today's kWh)",
+  columns: "Panels per row", panel_max: "Panel maximum output", low_threshold: "Flag panels this far below the others today",
+};
+
+class HouseSolarCardEditor extends HTMLElement {
+  setConfig(config) {
+    const norm = JSON.stringify({ ...config, type: undefined });
+    if (norm === this._norm) return;
+    this._norm = norm;
+    this._config = { ...config };
+    this._render();
+  }
+  set hass(hass) { this._hass = hass; if (this._form) this._form.hass = hass; }
+  _render() {
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => HSC_LABELS[s.name] || s.name;
+      this._form.addEventListener("value-changed", (e) => {
+        const out = { ...this._config, ...e.detail.value };
+        Object.keys(out).forEach(k => { if (out[k] === "" || out[k] == null) delete out[k]; });
+        out.type = this._config.type || "custom:house-solar-card";
+        this._config = out;
+        this._norm = JSON.stringify({ ...out, type: undefined });
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: out }, bubbles: true, composed: true }));
+      });
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = HSC_SCHEMA;
+    // object-form panels ({entity, name}) are kept as-is; the picker edits plain lists
+    const d = { columns: 6, panel_max: 300, low_threshold: 12, ...this._config };
+    if (Array.isArray(d.panels)) d.panels = d.panels.map(p => (typeof p === "string" ? p : p.entity));
+    this._form.data = d;
+  }
+}
+if (!customElements.get("house-solar-card")) customElements.define("house-solar-card", HouseSolarCard);
+if (!customElements.get("house-solar-card-editor")) customElements.define("house-solar-card-editor", HouseSolarCardEditor);
+
 window.customCards = window.customCards || [];
 if (!window.customCards.find(c => c.type === "house-energy-card")) {
   window.customCards.push({
@@ -986,6 +1229,15 @@ if (!window.customCards.find(c => c.type === "house-power-graph-card")) {
     type: "house-power-graph-card",
     name: "House Power Graph Card",
     description: "A day of energy in 15-minute bars: where it came from above the line, where it went below, with daily totals.",
+    preview: true,
+    documentationURL: "https://github.com/mycrouch/house-energy-card",
+  });
+}
+if (!window.customCards.find(c => c.type === "house-solar-card")) {
+  window.customCards.push({
+    type: "house-solar-card",
+    name: "House Solar Card",
+    description: "Every solar panel on the roof, filled by live output, with panels that lag the rest today flagged.",
     preview: true,
     documentationURL: "https://github.com/mycrouch/house-energy-card",
   });

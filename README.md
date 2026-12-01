@@ -39,7 +39,34 @@ import_total: sensor.envoy_lifetime_net_energy_consumption
 export_total: sensor.envoy_lifetime_net_energy_production
 ```
 
-Both cards adapt to narrow columns: on a phone the text and ring resize to stay readable.
+## House Solar Card
+
+A third card in the same file draws every panel on the roof. Each panel fills with amber from the bottom in proportion to its live output against its rating, so a weak panel stands out without reading the numbers.
+
+| Wide column | Narrow column |
+| --- | --- |
+| ![Solar panels](images/solar.png) | ![Solar panels, narrow](images/solar-narrow.png) |
+
+- **Roof layout.** List the panels in roof order and set how many sit in a row. Panel labels come from each sensor's name (`Solar Panel T1` shows as `T1`).
+- **Lagging panels.** Panels that have made a set percentage less energy than the median panel today get an orange outline and a note. It compares today's energy, not the live reading, so a passing cloud doesn't trip it.
+- **Today's total.** Point it at your lifetime production sensor and today's kWh matches the Energy dashboard. Without it, the card adds up the panels.
+- **Tap for detail.** Each panel opens its microinverter's more-info dialog.
+
+```yaml
+type: custom:house-solar-card
+title: Solar panels
+columns: 6            # panels per row
+panel_max: 300        # W, a panel's maximum output (sets the fill scale)
+low_threshold: 12     # %, flag panels this far below the median today
+production_total: sensor.envoy_lifetime_energy_production
+panels:
+  - sensor.inverter_482342005862
+  - sensor.inverter_482342005823
+  - entity: sensor.inverter_482342005724
+    name: North 3       # optional label override
+```
+
+All three cards adapt to narrow columns: on a phone the text and ring resize to stay readable.
 
 ## Installation
 
