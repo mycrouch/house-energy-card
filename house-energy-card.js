@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.1.1";
+const HEC_VERSION = "1.2.0";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -176,6 +176,10 @@ class HouseEnergyCard extends HTMLElement {
       <stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#f0a83c"/></linearGradient>
     <linearGradient id="g-water" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#3fb6d9"/><stop offset="1" stop-color="#1d6f8f"/></linearGradient>
+    <linearGradient id="hw-tk" x1="0" x2="1"><stop offset="0" stop-color="#c9ced4"/><stop offset=".35" stop-color="#f7f8f9"/><stop offset=".6" stop-color="#e6e9ed"/><stop offset="1" stop-color="#aeb5bd"/></linearGradient>
+    <linearGradient id="hw-top" x1="0" x2="1"><stop offset="0" stop-color="#dfe3e7"/><stop offset="1" stop-color="#fbfbfc"/></linearGradient>
+    <linearGradient id="hw-pipe" x1="0" x2="1"><stop offset="0" stop-color="#b87333"/><stop offset=".5" stop-color="#e0a26a"/><stop offset="1" stop-color="#a5652b"/></linearGradient>
+    <radialGradient id="hw-glow"><stop offset="0" stop-color="#ff7a2f" stop-opacity=".9"/><stop offset="1" stop-color="#ff7a2f" stop-opacity="0"/></radialGradient>
     <filter id="f-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4"/></filter>
     <filter id="f-glow" x="-50%" y="-50%" width="200%" height="200%">
       <feGaussianBlur stdDeviation="3"/></filter>
@@ -236,10 +240,21 @@ class HouseEnergyCard extends HTMLElement {
   <polyline class="meter-line" points="${pts([[14, D, 34], [26, D, 34]])}"/>
 
   <!-- hot water tank -->
-  <g class="hws" transform="translate(${hws[0].toFixed(1)},${hws[1].toFixed(1)})">
-    <rect x="-9" y="-44" width="18" height="44" rx="8"/>
-    <ellipse cx="0" cy="-44" rx="9" ry="4" class="hws-top"/>
-    <rect id="hws-band" x="-9" y="-18" width="18" height="4" class="hws-band"/>
+  <!-- hot water system: steel cylinder, copper pipes, relief valve, element cover (glows when heating) -->
+  <g class="hws" id="hws-band" transform="translate(${(hws[0] - 35 * 0.46).toFixed(1)},${(hws[1] - 106 * 0.46).toFixed(1)}) scale(0.46)">
+    <ellipse cx="35" cy="106" rx="27" ry="5" fill="#000" opacity=".1"/>
+    <path d="M13 100 h44 v4 a22 4 0 0 1 -44 0 z" fill="#8d96a0"/>
+    <path d="M27 20 v-12 h-14" fill="none" stroke="url(#hw-pipe)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M43 20 v-14 h14" fill="none" stroke="url(#hw-pipe)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M12 26 a23 8 0 0 1 46 0 v72 a23 6 0 0 1 -46 0 z" fill="url(#hw-tk)" stroke="#9aa2ab" stroke-width="1"/>
+    <ellipse cx="35" cy="26" rx="23" ry="8" fill="url(#hw-top)" stroke="#9aa2ab" stroke-width="1"/>
+    <path d="M12 34 a23 6 0 0 0 46 0" fill="none" stroke="#b4bcc5" stroke-width="1"/>
+    <path d="M12 92 a23 6 0 0 0 46 0" fill="none" stroke="#b4bcc5" stroke-width="1"/>
+    <rect x="56" y="38" width="7" height="5" rx="1.2" fill="url(#hw-pipe)"/>
+    <path d="M62 37 l4 -5" stroke="#5f6770" stroke-width="2" stroke-linecap="round"/>
+    <rect x="26" y="44" width="18" height="11" rx="1.5" fill="#fff" stroke="#c3c9d0" stroke-width=".8"/>
+    <rect class="hw-cover" x="25" y="70" width="20" height="16" rx="4" stroke="#aab3bd" stroke-width=".8"/>
+    <ellipse class="hw-glow" cx="35" cy="78" rx="24" ry="19" fill="url(#hw-glow)"/>
   </g>
 
   <!-- roof -->
@@ -330,10 +345,10 @@ ha-card { background:var(--ha-card-background, var(--card-background-color, #fff
 .win-glow { fill:#ffb347; opacity:0; transition:opacity .6s; }
 .door { fill:#7d8792; }
 .meter { fill:#8b939d; }
-.hws rect:first-child { fill:#f4f5f7; stroke:#aab3bd; stroke-width:.8; }
-.hws-top { fill:#ffffff; stroke:#aab3bd; stroke-width:.8; }
-.hws-band { fill:#c3c9d0; transition:fill .4s; }
-.hws-band.on { fill:#ff7a45; }
+.hw-cover { fill:#dde1e6; transition:fill .4s; }
+.hw-glow { opacity:0; transition:opacity .6s; }
+.hws.on .hw-cover { fill:#ffd2b8; }
+.hws.on .hw-glow { opacity:1; }
 .ridge { stroke:#646c76; stroke-width:1.2; fill:none; }
 .panel { stroke:#0d1119; stroke-width:.6; cursor:pointer; }
 .panel-sun { fill:#9cc4ff; opacity:0; pointer-events:none; transition:opacity 1s; }
