@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.3.2";
+const HEC_VERSION = "1.4.0";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -32,7 +32,7 @@ class HouseEnergyCard extends HTMLElement {
     if (first) this._build();
     // only redraw when a watched entity changed
     const c = this._config;
-    const ids = [c.solar, c.grid, c.home, c.hot_water, c.pool, ...(c.panels || [])].filter(Boolean);
+    const ids = [c.solar, c.grid, c.home, c.hot_water, c.pool, c.aircon, c.aircon_climate, ...(c.panels || [])].filter(Boolean);
     const key = ids.map(id => hass.states[id] ? hass.states[id].state : "-").join("|");
     if (first || key !== this._key) { this._key = key; this._update(); }
     if (Date.now() - this._todayAt > 5 * 60 * 1000) this._fetchToday();
@@ -123,8 +123,9 @@ class HouseEnergyCard extends HTMLElement {
     const win = P(118, D, 32);                // living area
     const hws = P(L + 14, D - 18, 0);         // hot water tank, beside right wall
     const pool = P(196, D + 22, 0);          // pool corner nearest the side yard
+    const ac = P(L + 20, 50, 20);             // outdoor condenser, side yard behind the tank
     const roofDrop = P(3, D + 10, H - 6);
-    this._anchors = { meter, roofDrop, pole, win, hws, pool };
+    this._anchors = { meter, roofDrop, pole, win, hws, pool, ac };
     const homePt = P(L, D * 0.55, 34);
     // point on the roof directly below the SOLAR label (x=74 on screen)
     const solarPt = (() => { const y = D * 0.82, z = H + R * 0.35; const x = (SOLAR_X - OX) / ISO + y; return P(x, y, z); })();
@@ -143,6 +144,8 @@ class HouseEnergyCard extends HTMLElement {
       path("w-hws", `M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, D - 18, 6))} L${M(P(L + 6, D - 18, 6))}`),
       // pool: tees off the wall run out to the pool
       path("w-pool", `M${M(P(140, D, 6))} L${M(P(140, D + 22, 1))}`),
+      // air con: same wall run as the tank, then back along the side wall to the condenser
+      path("w-ac", `M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, 50, 6))} L${M(P(L + 4, 50, 6))}`),
     ].join("");
 
     const poolQuad = [[92, D + 26, 0], [192, D + 26, 0], [192, D + 74, 0], [92, D + 74, 0]];
@@ -205,8 +208,8 @@ class HouseEnergyCard extends HTMLElement {
 
   <!-- tree behind, left -->
   <g class="tree">
-    <polyline class="trunk" points="${pts([[L + 26, 4, 0], [L + 26, 4, 34]])}"/>
-    ${(() => { const [tx, ty] = P(L + 26, 4, 46); return `<circle cx="${(tx - 9).toFixed(1)}" cy="${(ty + 6).toFixed(1)}" r="15" fill="#7fae6d"/><circle cx="${(tx + 9).toFixed(1)}" cy="${(ty + 4).toFixed(1)}" r="14" fill="#8dba7a"/><circle cx="${tx.toFixed(1)}" cy="${(ty - 8).toFixed(1)}" r="15" fill="#99c486"/>`; })()}
+    <polyline class="trunk" points="${pts([[L + 30, -12, 0], [L + 30, -12, 34]])}"/>
+    ${(() => { const [tx, ty] = P(L + 30, -12, 46); return `<circle cx="${(tx - 9).toFixed(1)}" cy="${(ty + 6).toFixed(1)}" r="15" fill="#7fae6d"/><circle cx="${(tx + 9).toFixed(1)}" cy="${(ty + 4).toFixed(1)}" r="14" fill="#8dba7a"/><circle cx="${tx.toFixed(1)}" cy="${(ty - 8).toFixed(1)}" r="15" fill="#99c486"/>`; })()}
   </g>
 
   <!-- side wall + gable (x=L) -->
@@ -238,6 +241,22 @@ class HouseEnergyCard extends HTMLElement {
   <!-- meter box -->
   <polygon class="meter" points="${pts([[12, D, 20], [28, D, 20], [28, D, 40], [12, D, 40]])}"/>
   <polyline class="meter-line" points="${pts([[14, D, 34], [26, D, 34]])}"/>
+
+  <!-- air con outdoor unit: box on the side yard; grille spins while it runs, LED shows the mode -->
+  ${(() => { const x0 = L + 4, x1 = L + 20, y0 = 38, y1 = 62, h = 20, yc = 50, zc = 10;
+    const ring = (r) => pts(Array.from({ length: 28 }, (_, k) => { const t = k / 28 * 2 * Math.PI; return [x1, yc + r * Math.cos(t), zc + r * Math.sin(t)]; }));
+    const [lx, ly] = P(x0 + 4, y1, h - 4);
+    return `<g id="ac-unit" class="ac">
+    <polygon class="ac-shadow" filter="url(#f-soft)" points="${pts([[x0, y0, 0], [x1 + 6, y0 + 4, 0], [x1 + 6, y1 + 4, 0], [x0, y1, 0]])}"/>
+    <polygon class="ac-feet" points="${pts([[x0, y1, 0], [x1, y1, 0], [x1, y1, 2], [x0, y1, 2]])}"/>
+    <polygon class="ac-top" points="${pts([[x0, y0, h], [x1, y0, h], [x1, y1, h], [x0, y1, h]])}"/>
+    <polygon class="ac-front" points="${pts([[x0, y1, 2], [x1, y1, 2], [x1, y1, h], [x0, y1, h]])}"/>
+    <polygon class="ac-side" points="${pts([[x1, y0, 2], [x1, y1, 2], [x1, y1, h], [x1, y0, h]])}"/>
+    <polygon class="ac-grille" points="${ring(8)}"/>
+    <polygon class="ac-fan" points="${ring(5.6)}"/>
+    <polygon class="ac-fan2" points="${ring(3)}"/>
+    <circle class="ac-led" id="ac-led" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="1.5"/>
+  </g>`; })()}
 
   <!-- hot water tank -->
   <!-- hot water system: steel cylinder, copper pipes, relief valve, element cover (glows when heating) -->
@@ -304,6 +323,11 @@ class HouseEnergyCard extends HTMLElement {
     <line class="lead" x1="${(pool[0] + 4).toFixed(0)}" y1="${(pool[1] + 4).toFixed(0)}" x2="${(pool[0] + 4).toFixed(0)}" y2="${(pool[1] + 22).toFixed(0)}"/>
     <text x="${(pool[0] + 10).toFixed(0)}" y="${(pool[1] + 22).toFixed(0)}" class="val sm" id="t-pool">—</text>
     <text x="${(pool[0] + 10).toFixed(0)}" y="${(pool[1] + 36).toFixed(0)}" class="lbl">POOL</text>
+
+    <line class="lead" id="lead-ac" x1="${(ac[0] - 4).toFixed(0)}" y1="${(ac[1] + 2).toFixed(0)}" x2="${(ac[0] - 4).toFixed(0)}" y2="${(ac[1] - 44).toFixed(0)}"/>
+    <text x="${(ac[0] + 2).toFixed(0)}" y="${(ac[1] - 32).toFixed(0)}" class="val sm" id="t-ac">—</text>
+    <text x="${(ac[0] + 2).toFixed(0)}" y="${(ac[1] - 18).toFixed(0)}" class="lbl" id="l-ac">AIR CON</text>
+    <text x="${(ac[0] + 2).toFixed(0)}" y="${(ac[1] - 4).toFixed(0)}" class="pill" id="p-ac"></text>
   </g>
 </svg>`;
 
@@ -359,12 +383,23 @@ ha-card { background:var(--ha-card-background, var(--card-background-color, #fff
 .dot { r:2.4; }
 .dot.solar { fill:#f0a400; } .dot.grid-in { fill:#e5533d; } .dot.grid-out { fill:#2e9d5b; }
 .dot.home { fill:#f0a400; } .dot.hws { fill:#f26b2a; } .dot.pool { fill:#1f9fd0; }
+.dot.ac, .dot.ac-cool { fill:#3d7fd9; } .dot.ac-heat { fill:#e5533d; } .dot.ac-dry { fill:#16a394; } .dot.ac-fan { fill:#8b939d; }
+.ac-shadow { fill:#000; opacity:.1; } .ac-feet { fill:#9aa2ab; }
+.ac-top { fill:#fbfbfc; } .ac-front { fill:#eceef1; } .ac-side { fill:#dfe3e7; }
+.ac-grille { fill:#c9ced4; stroke:#aeb5bd; stroke-width:.6; }
+.ac-fan { fill:none; stroke:#7d8792; stroke-width:1.6; stroke-dasharray:2.2 2.2; }
+.ac-fan2 { fill:#8b939d; }
+.ac.on .ac-fan { animation: ac-spin .6s linear infinite; }
+@keyframes ac-spin { to { stroke-dashoffset:-8.8; } }
+.ac-led { fill:#c3c9d0; transition:fill .4s; }
+.ac.cool .ac-led { fill:#3d7fd9; } .ac.heat .ac-led { fill:#e5533d; } .ac.dry .ac-led { fill:#16a394; } .ac.fan .ac-led { fill:#8b939d; }
 .lead { stroke:#b4bcc5; stroke-width:.8; }
 .lead-dot { fill:#8b939d; }
 .val { font: 500 20px/1 var(--paper-font-common-base_-_font-family, system-ui, sans-serif); fill:var(--primary-text-color, #212121); }
 .val.sm { font-size:15px; }
 .lbl { font: 600 10px/1 system-ui, sans-serif; letter-spacing:1.4px; fill:var(--secondary-text-color, #727272); }
 .pill { font: 600 11px/1 system-ui, sans-serif; fill:var(--secondary-text-color, #727272); }
+.pill.ac-cool { fill:#3d7fd9; } .pill.ac-heat { fill:#e5533d; } .pill.ac-dry { fill:#16a394; } .pill.ac-fan { fill:#8b939d; }
 .pill.import { fill:#e5533d; } .pill.export { fill:#2e9d5b; }
 .callouts text { cursor:pointer; }
 .tiles { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
@@ -378,7 +413,7 @@ ha-card { background:var(--ha-card-background, var(--card-background-color, #fff
 .bar i.on { background:#f0a400; }
 ha-card { display:block; container-type:inline-size; }
 @container (max-width: 380px) {
-  .val { font-size:25px; } .val.sm { font-size:19px; } .lbl { font-size:12.5px; } .pill { font-size:14px; }
+  .val { font-size:23px; } .val.sm { font-size:17px; } .lbl { font-size:11.5px; letter-spacing:1px; } .pill { font-size:13px; }
   .head .s { display:none; }
   .tiles { gap:8px; } .tile { padding:10px 12px; } .tile .v { font-size:22px; } .tile .sub { font-size:11px; }
 }
@@ -416,8 +451,10 @@ ha-card { display:block; container-type:inline-size; }
     const tap = (sel, ent) => { const el = $(sel); if (el) el.addEventListener("click", () => this._moreInfo(ent)); };
     tap("#t-solar", c.solar); tap("#t-home", c.home); tap("#t-grid", c.grid);
     tap("#t-hws", c.hot_water); tap("#t-pool", c.pool);
+    tap("#t-ac", c.aircon_climate || c.aircon); tap("#l-ac", c.aircon_climate || c.aircon); tap("#ac-unit", c.aircon_climate || c.aircon);
     tap("#tile-solar", c.solar); tap("#tile-self", c.home);
 
+    if (!c.aircon) ["#ac-unit", "#t-ac", "#l-ac", "#p-ac", "#w-ac", "#lead-ac"].forEach(s => { const el = $(s); if (el) el.style.display = "none"; });
     this._dotState = {};
     this._built = true;
   }
@@ -463,6 +500,11 @@ ha-card { display:block; container-type:inline-size; }
     const home = c.home ? this._watts(c.home) : (grid !== null ? solar + grid : null);
     const hws = this._watts(c.hot_water);
     const pool = this._watts(c.pool);
+    const ac = this._watts(c.aircon);
+    const cl = c.aircon_climate && this._hass.states[c.aircon_climate];
+    const acMode = cl ? cl.state : null;                       // cool / heat / dry / fan_only / auto / off
+    const acKind = acMode === "fan_only" ? "fan" : ["cool", "heat", "dry"].includes(acMode) ? acMode
+      : acMode === "heat_cool" || acMode === "auto" ? ((cl.attributes.hvac_action || "").startsWith("heat") ? "heat" : "cool") : "";
 
     $("#t-solar").textContent = this._fmt(solar);
     $("#t-home").textContent = this._fmt(home);
@@ -478,6 +520,15 @@ ha-card { display:block; container-type:inline-size; }
     $("#hws-band").classList.toggle("on", hws !== null && hws > 50);
     $("#t-pool").textContent = pool === null ? "—" : pool > 30 ? this._fmt(pool) : "Off";
     $("#pool-ripples").classList.toggle("on", pool !== null && pool > 30);
+    if (c.aircon) {
+      const running = ac !== null && ac > 100;
+      const modeName = { cool: "COOL", heat: "HEAT", dry: "DRY", fan: "FAN" }[acKind];
+      $("#t-ac").textContent = ac === null ? "Offline" : running ? this._fmt(ac) : acMode === "off" ? "Off" : "Idle";
+      const pa = $("#p-ac");
+      pa.textContent = modeName && acMode !== "off" ? modeName[0] + modeName.slice(1).toLowerCase() : "";
+      pa.setAttribute("class", `pill ac-${acKind || "fan"}`);
+      $("#ac-unit").setAttribute("class", `ac ${running ? "on" : ""} ${acMode && acMode !== "off" ? acKind : ""}`.trim());
+    }
 
     // windows light with household load
     const lit = home !== null && home > 150;
@@ -505,6 +556,7 @@ ha-card { display:block; container-type:inline-size; }
     this._flow("home", home, "home");
     this._flow("hws", hws, "hws");
     this._flow("pool", pool, "pool");
+    if (c.aircon) this._flow("ac", ac !== null && ac > 100 ? ac : 0, acKind ? `ac-${acKind}` : "ac");
   }
 
   _updateToday() {
@@ -548,6 +600,10 @@ ha-card { display:block; container-type:inline-size; }
     if (hw) cfg.hot_water = hw;
     const pool = power.find(id => id.includes("pool"));
     if (pool) cfg.pool = pool;
+    const ac = power.find(id => /air_?con|aircon|hvac/.test(id));
+    if (ac) cfg.aircon = ac;
+    const clim = Object.keys(hass.states).find(id => id.startsWith("climate."));
+    if (ac && clim) cfg.aircon_climate = clim;
     Object.keys(cfg).forEach(k => { if (cfg[k] === "" || (Array.isArray(cfg[k]) && !cfg[k].length)) delete cfg[k]; });
     return cfg;
   }
@@ -561,6 +617,8 @@ const HEC_LABELS = {
   home: "Home consumption power (optional)",
   hot_water: "Hot water power (optional)",
   pool: "Pool power (optional)",
+  aircon: "Air con power (optional)",
+  aircon_climate: "Air con climate entity, for the mode (optional)",
   panels: "Panel power sensors (top row of 6 first, then 5)",
   panel_max: "Panel rating (W)",
   today: "Today tiles",
@@ -575,6 +633,8 @@ const HEC_SCHEMA = [
   { name: "home", selector: { entity: { domain: "sensor", device_class: "power" } } },
   { name: "hot_water", selector: { entity: { domain: "sensor", device_class: "power" } } },
   { name: "pool", selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "aircon", selector: { entity: { domain: "sensor", device_class: "power" } } },
+  { name: "aircon_climate", selector: { entity: { domain: "climate" } } },
   { name: "panels", selector: { entity: { domain: "sensor", device_class: "power", multiple: true } } },
   { name: "panel_max", selector: { number: { min: 100, max: 1000, step: 10, mode: "box", unit_of_measurement: "W" } } },
   { name: "today", type: "expandable", flatten: true, title: "Today tiles", schema: [

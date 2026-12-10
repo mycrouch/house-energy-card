@@ -1,6 +1,6 @@
 # House Energy Card
 
-A Home Assistant Lovelace card that shows your home's power as an isometric house: solar panels on the roof, the grid connection, the household load and two big loads (hot water and pool), with animated flow lines that follow the power in real time.
+A Home Assistant Lovelace card that shows your home's power as an isometric house: solar panels on the roof, the grid connection, the household load and three big loads (hot water, pool and air conditioning), with animated flow lines that follow the power in real time.
 
 | Exporting | Importing |
 | --- | --- |
@@ -8,10 +8,11 @@ A Home Assistant Lovelace card that shows your home's power as an isometric hous
 
 ## Features
 
-- **Live flows.** Dots run along the wiring from the panels, to and from the grid, into the house, and out to the hot water tank and pool. They speed up as power rises and reverse when the grid flips between importing and exporting.
+- **Live flows.** Dots run along the wiring from the panels, to and from the grid, into the house, and out to the hot water tank, pool and air con. They speed up as power rises and reverse when the grid flips between importing and exporting.
 - **Panel by panel.** Each roof panel brightens with its own microinverter's output. Tap a panel to open that inverter.
 - **Grid status.** Shows Importing, Exporting or Balanced, colour-coded.
-- **Big loads.** Optional hot water and pool sensors. The tank's element glows while heating, and the pool ripples while the pump runs.
+- **Big loads.** Optional hot water, pool and air con sensors. The tank's element glows while heating, the pool ripples while the pump runs, and the air con's outdoor fan spins while it draws power.
+- **Air con mode.** Add the climate entity and the unit's light, flow dots and label follow the mode: blue for cool, red for heat, teal for dry, grey for fan.
 - **Today at a glance.** Two tiles show how much of today's energy came from solar instead of the grid, and today's solar production with the share exported. Both come from the recorder's long-term statistics, so the figures match the Energy dashboard.
 - **Follows your theme.** The card background, text and tiles use your theme colours, so it sits in with the cards around it, light or dark.
 - **Tap for detail.** Every value opens its entity's more-info dialog.
@@ -91,6 +92,8 @@ grid: sensor.envoy_current_net_power_consumption
 home: sensor.envoy_current_power_consumption
 hot_water: sensor.hot_water_power
 pool: sensor.pool_power
+aircon: sensor.air_conditioner_power
+aircon_climate: climate.daikin
 panels:
   - sensor.inverter_1
   - sensor.inverter_2
@@ -107,6 +110,8 @@ export_total: sensor.envoy_lifetime_net_energy_production
 | `home` | solar + grid | Household consumption power sensor. |
 | `hot_water` | none | Power sensor for the hot water system. |
 | `pool` | none | Power sensor for the pool pump or circuit. |
+| `aircon` | none | Power sensor for the air conditioner. Leave it out and the outdoor unit isn't drawn. |
+| `aircon_climate` | none | Climate entity for the air conditioner, used to show its mode. |
 | `panels` | none | Up to 11 per-panel power sensors, top row (6) first, then the bottom row (5). |
 | `panel_max` | `400` | Panel rating in W, used to scale how brightly each panel glows. |
 | `production_total` | none | Cumulative solar energy sensor, for the Solar today tile. |
