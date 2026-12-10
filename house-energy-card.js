@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.4.1";
+const HEC_VERSION = "1.4.2";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -123,7 +123,8 @@ class HouseEnergyCard extends HTMLElement {
     const win = P(118, D, 32);                // living area
     const hws = P(L + 14, D - 18, 0);         // hot water tank, beside right wall
     const pool = P(196, D + 22, 0);          // pool corner nearest the side yard
-    const ac = P(L + 12, 55, H + 22);         // outdoor unit, wall-mounted high on the gable end
+    const AC_Y = 40;                          // unit centre along the gable wall (y)
+    const ac = P(L + 12, AC_Y, H + 22);         // outdoor unit, wall-mounted high on the gable end
     const roofDrop = P(3, D + 10, H - 6);
     this._anchors = { meter, roofDrop, pole, win, hws, pool, ac };
     const homePt = P(L, D * 0.55, 34);
@@ -145,8 +146,7 @@ class HouseEnergyCard extends HTMLElement {
       // pool: tees off the wall run out to the pool
       path("w-pool", `M${M(P(140, D, 6))} L${M(P(140, D + 22, 1))}`),
       // air con: same wall run as the tank, then back along the side wall to the condenser
-      path("w-ac", `M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, 60, 6))} L${M(P(L, 60, H + 4))} L${M(P(L + 4, 60, H + 4))}`),
-    ].join("");
+          ].join("");
 
     const poolQuad = [[92, D + 26, 0], [192, D + 26, 0], [192, D + 74, 0], [92, D + 74, 0]];
     const bush = (x, y, r, c = "#8fb87b") => { const [sx, sy] = P(x, y, 0);
@@ -242,6 +242,10 @@ class HouseEnergyCard extends HTMLElement {
   <polygon class="meter" points="${pts([[12, D, 20], [28, D, 20], [28, D, 40], [12, D, 40]])}"/>
   <polyline class="meter-line" points="${pts([[14, D, 34], [26, D, 34]])}"/>
 
+  <!-- air con feed: drawn before the tank so it runs behind it -->
+  <path id="w-ac" class="wire" d="M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, AC_Y + 6, 6))} L${M(P(L, AC_Y + 6, H + 4))}"/>
+  <g id="dots-ac"></g>
+
   <!-- hot water tank -->
   <!-- hot water system: steel cylinder, copper pipes, relief valve, element cover (glows when heating) -->
   <g class="hws" id="hws-band" transform="translate(${(hws[0] - 35 * 0.46).toFixed(1)},${(hws[1] - 106 * 0.46).toFixed(1)}) scale(0.46)">
@@ -275,7 +279,7 @@ class HouseEnergyCard extends HTMLElement {
   </g>
 
   <!-- air con outdoor unit: on brackets high on the gable; grille spins while it runs, LED shows the mode -->
-  ${(() => { const x0 = L, x1 = L + 12, y0 = 43, y1 = 67, z0 = H + 4, z1 = H + 22, yc = 55, zc = (z0 + z1) / 2;
+  ${(() => { const x0 = L, x1 = L + 12, y0 = AC_Y - 12, y1 = AC_Y + 12, z0 = H + 4, z1 = H + 22, yc = AC_Y, zc = (z0 + z1) / 2;
     const ring = (r) => pts(Array.from({ length: 28 }, (_, k) => { const t = k / 28 * 2 * Math.PI; return [x1, yc + r * Math.cos(t), zc + r * 0.92 * Math.sin(t)]; }));
     const [lx, ly] = P(x1 - 3, y1, z1 - 4);
     const bracket = (y) => `<polyline class="ac-bracket" points="${pts([[x0, y, z0 - 6], [x1 - 1, y, z0], [x0, y, z0]])}"/>`;
@@ -463,7 +467,7 @@ ha-card { display:block; container-type:inline-size; }
 
   // animated dots along a wire; speed scales with power
   _flow(id, watts, cls, reverse = false) {
-    const g = this.$("#dots");
+    const g = this.$(id === "ac" ? "#dots-ac" : "#dots");
     const wire = this.$(`#w-${id}`);
     const on = watts !== null && watts > 15;
     wire.classList.toggle("on", on);
