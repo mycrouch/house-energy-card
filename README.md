@@ -11,7 +11,7 @@ A Home Assistant Lovelace card that shows your home's power as an isometric hous
 - **Live flows.** Dots run along the wiring from the panels, to and from the grid, into the house, and out to the hot water tank, pool and air con. They speed up as power rises and reverse when the grid flips between importing and exporting.
 - **Panel by panel.** Each roof panel brightens with its own microinverter's output. Tap a panel to open that inverter.
 - **Grid status.** Shows Importing, Exporting or Balanced, colour-coded.
-- **Big loads.** Optional hot water, pool and air con sensors. The tank's element glows while heating, the pool ripples while the pump runs, and the air con's outdoor fan spins while it draws power.
+- **Big loads.** Optional hot water, pool and air con sensors. The tank's element glows while heating, the pool ripples while the pump runs, and the air con's wall-mounted outdoor unit spins its fan while it draws power.
 - **Air con mode.** Add the climate entity and the unit's light, flow dots and label follow the mode: blue for cool, red for heat, teal for dry, grey for fan.
 - **Today at a glance.** Two tiles show how much of today's energy came from solar instead of the grid, and today's solar production with the share exported. Both come from the recorder's long-term statistics, so the figures match the Energy dashboard.
 - **Follows your theme.** The card background, text and tiles use your theme colours, so it sits in with the cards around it, light or dark.

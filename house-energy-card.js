@@ -1,6 +1,6 @@
 // House Energy Card (+ House Power Graph Card)
 // Isometric house view of solar, grid, home and the big loads, with live animated flows.
-const HEC_VERSION = "1.4.0";
+const HEC_VERSION = "1.4.1";
 console.info(`%c HOUSE-ENERGY-CARD %c v${HEC_VERSION} `,
   "background:#1f2933;color:#f6c344;font-weight:700", "background:#f6c344;color:#1f2933");
 
@@ -123,7 +123,7 @@ class HouseEnergyCard extends HTMLElement {
     const win = P(118, D, 32);                // living area
     const hws = P(L + 14, D - 18, 0);         // hot water tank, beside right wall
     const pool = P(196, D + 22, 0);          // pool corner nearest the side yard
-    const ac = P(L + 20, 50, 20);             // outdoor condenser, side yard behind the tank
+    const ac = P(L + 12, 55, H + 22);         // outdoor unit, wall-mounted high on the gable end
     const roofDrop = P(3, D + 10, H - 6);
     this._anchors = { meter, roofDrop, pole, win, hws, pool, ac };
     const homePt = P(L, D * 0.55, 34);
@@ -145,7 +145,7 @@ class HouseEnergyCard extends HTMLElement {
       // pool: tees off the wall run out to the pool
       path("w-pool", `M${M(P(140, D, 6))} L${M(P(140, D + 22, 1))}`),
       // air con: same wall run as the tank, then back along the side wall to the condenser
-      path("w-ac", `M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, 50, 6))} L${M(P(L + 4, 50, 6))}`),
+      path("w-ac", `M${M(P(20, D, 20))} L${M(P(20, D, 6))} L${M(P(L, D, 6))} L${M(P(L, 60, 6))} L${M(P(L, 60, H + 4))} L${M(P(L + 4, 60, H + 4))}`),
     ].join("");
 
     const poolQuad = [[92, D + 26, 0], [192, D + 26, 0], [192, D + 74, 0], [92, D + 74, 0]];
@@ -208,8 +208,8 @@ class HouseEnergyCard extends HTMLElement {
 
   <!-- tree behind, left -->
   <g class="tree">
-    <polyline class="trunk" points="${pts([[L + 30, -12, 0], [L + 30, -12, 34]])}"/>
-    ${(() => { const [tx, ty] = P(L + 30, -12, 46); return `<circle cx="${(tx - 9).toFixed(1)}" cy="${(ty + 6).toFixed(1)}" r="15" fill="#7fae6d"/><circle cx="${(tx + 9).toFixed(1)}" cy="${(ty + 4).toFixed(1)}" r="14" fill="#8dba7a"/><circle cx="${tx.toFixed(1)}" cy="${(ty - 8).toFixed(1)}" r="15" fill="#99c486"/>`; })()}
+    <polyline class="trunk" points="${pts([[L + 26, 4, 0], [L + 26, 4, 34]])}"/>
+    ${(() => { const [tx, ty] = P(L + 26, 4, 46); return `<circle cx="${(tx - 9).toFixed(1)}" cy="${(ty + 6).toFixed(1)}" r="15" fill="#7fae6d"/><circle cx="${(tx + 9).toFixed(1)}" cy="${(ty + 4).toFixed(1)}" r="14" fill="#8dba7a"/><circle cx="${tx.toFixed(1)}" cy="${(ty - 8).toFixed(1)}" r="15" fill="#99c486"/>`; })()}
   </g>
 
   <!-- side wall + gable (x=L) -->
@@ -219,7 +219,7 @@ class HouseEnergyCard extends HTMLElement {
   <polygon class="win side-win" points="${pts([[L, 22, 18], [L, 52, 18], [L, 52, 44], [L, 22, 44]])}"/>
   <polygon class="win-frame" points="${pts([[L, 22, 18], [L, 52, 18], [L, 52, 44], [L, 22, 44]])}"/>
   <polyline class="mullion" points="${pts([[L, 37, 18], [L, 37, 44]])}"/>
-  <polygon class="vent" points="${pts([[L, D / 2 - 6, H + 16], [L, D / 2 + 6, H + 16], [L, D / 2, H + 27]])}"/>
+  <polygon class="vent" points="${pts([[L, D / 2 - 5, H + 30], [L, D / 2 + 5, H + 30], [L, D / 2, H + 39]])}"/>
   <!-- front wall (y=D) -->
   <polygon fill="url(#g-front)" points="${pts([[0, D, 0], [L, D, 0], [L, D, H], [0, D, H]])}"/>
   <g class="boards">${hlines(0, L, D, 4, H, 5)}</g>
@@ -241,22 +241,6 @@ class HouseEnergyCard extends HTMLElement {
   <!-- meter box -->
   <polygon class="meter" points="${pts([[12, D, 20], [28, D, 20], [28, D, 40], [12, D, 40]])}"/>
   <polyline class="meter-line" points="${pts([[14, D, 34], [26, D, 34]])}"/>
-
-  <!-- air con outdoor unit: box on the side yard; grille spins while it runs, LED shows the mode -->
-  ${(() => { const x0 = L + 4, x1 = L + 20, y0 = 38, y1 = 62, h = 20, yc = 50, zc = 10;
-    const ring = (r) => pts(Array.from({ length: 28 }, (_, k) => { const t = k / 28 * 2 * Math.PI; return [x1, yc + r * Math.cos(t), zc + r * Math.sin(t)]; }));
-    const [lx, ly] = P(x0 + 4, y1, h - 4);
-    return `<g id="ac-unit" class="ac">
-    <polygon class="ac-shadow" filter="url(#f-soft)" points="${pts([[x0, y0, 0], [x1 + 6, y0 + 4, 0], [x1 + 6, y1 + 4, 0], [x0, y1, 0]])}"/>
-    <polygon class="ac-feet" points="${pts([[x0, y1, 0], [x1, y1, 0], [x1, y1, 2], [x0, y1, 2]])}"/>
-    <polygon class="ac-top" points="${pts([[x0, y0, h], [x1, y0, h], [x1, y1, h], [x0, y1, h]])}"/>
-    <polygon class="ac-front" points="${pts([[x0, y1, 2], [x1, y1, 2], [x1, y1, h], [x0, y1, h]])}"/>
-    <polygon class="ac-side" points="${pts([[x1, y0, 2], [x1, y1, 2], [x1, y1, h], [x1, y0, h]])}"/>
-    <polygon class="ac-grille" points="${ring(8)}"/>
-    <polygon class="ac-fan" points="${ring(5.6)}"/>
-    <polygon class="ac-fan2" points="${ring(3)}"/>
-    <circle class="ac-led" id="ac-led" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="1.5"/>
-  </g>`; })()}
 
   <!-- hot water tank -->
   <!-- hot water system: steel cylinder, copper pipes, relief valve, element cover (glows when heating) -->
@@ -289,6 +273,23 @@ class HouseEnergyCard extends HTMLElement {
     ${panels.map(p => { const m0 = lerp(p.q[0], p.q[3], 0.5), m1 = lerp(p.q[1], p.q[2], 0.5), n0 = lerp(p.q[0], p.q[1], 0.5), n1 = lerp(p.q[3], p.q[2], 0.5);
       return `<polyline class="panel-cell" points="${pts([m0, m1])}"/><polyline class="panel-cell" points="${pts([n0, n1])}"/>`; }).join("")}
   </g>
+
+  <!-- air con outdoor unit: on brackets high on the gable; grille spins while it runs, LED shows the mode -->
+  ${(() => { const x0 = L, x1 = L + 12, y0 = 43, y1 = 67, z0 = H + 4, z1 = H + 22, yc = 55, zc = (z0 + z1) / 2;
+    const ring = (r) => pts(Array.from({ length: 28 }, (_, k) => { const t = k / 28 * 2 * Math.PI; return [x1, yc + r * Math.cos(t), zc + r * 0.92 * Math.sin(t)]; }));
+    const [lx, ly] = P(x1 - 3, y1, z1 - 4);
+    const bracket = (y) => `<polyline class="ac-bracket" points="${pts([[x0, y, z0 - 6], [x1 - 1, y, z0], [x0, y, z0]])}"/>`;
+    return `<g id="ac-unit" class="ac">
+    <polygon class="ac-shadow" points="${pts([[x0, y0 + 2, z0 - 3], [x0, y1 + 3, z0 - 3], [x0, y1 + 3, z1 - 2], [x0, y0 + 2, z1 - 2]])}"/>
+    ${bracket(y0 + 4)}${bracket(y1 - 4)}
+    <polygon class="ac-top" points="${pts([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]])}"/>
+    <polygon class="ac-front" points="${pts([[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]])}"/>
+    <polygon class="ac-side" points="${pts([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]])}"/>
+    <polygon class="ac-grille" points="${ring(7)}"/>
+    <polygon class="ac-fan" points="${ring(5)}"/>
+    <polygon class="ac-fan2" points="${ring(2.6)}"/>
+    <circle class="ac-led" id="ac-led" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="1.4"/>
+  </g>`; })()}
 
   <!-- grid pole -->
   <g class="pole" transform="translate(${poleBase[0].toFixed(1)},${poleBase[1].toFixed(1)})">
@@ -324,10 +325,11 @@ class HouseEnergyCard extends HTMLElement {
     <text x="${(pool[0] + 10).toFixed(0)}" y="${(pool[1] + 22).toFixed(0)}" class="val sm" id="t-pool">—</text>
     <text x="${(pool[0] + 10).toFixed(0)}" y="${(pool[1] + 36).toFixed(0)}" class="lbl">POOL</text>
 
-    <line class="lead" id="lead-ac" x1="${(ac[0] - 4).toFixed(0)}" y1="${(ac[1] + 2).toFixed(0)}" x2="${(ac[0] - 4).toFixed(0)}" y2="${(ac[1] - 44).toFixed(0)}"/>
-    <text x="${(ac[0] + 2).toFixed(0)}" y="${(ac[1] - 32).toFixed(0)}" class="val sm" id="t-ac">—</text>
-    <text x="${(ac[0] + 2).toFixed(0)}" y="${(ac[1] - 18).toFixed(0)}" class="lbl" id="l-ac">AIR CON</text>
-    <text x="${(ac[0] + 2).toFixed(0)}" y="${(ac[1] - 4).toFixed(0)}" class="pill" id="p-ac"></text>
+    <line class="lead" id="lead-ac" x1="${ac[0].toFixed(0)}" y1="${(ac[1] - 4).toFixed(0)}" x2="${ac[0].toFixed(0)}" y2="${(ac[1] - 50).toFixed(0)}"/>
+    <circle class="lead-dot" id="dot-ac" cx="${ac[0].toFixed(0)}" cy="${(ac[1] - 4).toFixed(0)}" r="2"/>
+    <text x="${(ac[0] + 6).toFixed(0)}" y="${(ac[1] - 84).toFixed(0)}" class="val sm" id="t-ac">—</text>
+    <text x="${(ac[0] + 6).toFixed(0)}" y="${(ac[1] - 70).toFixed(0)}" class="lbl" id="l-ac">AIR CON</text>
+    <text x="${(ac[0] + 6).toFixed(0)}" y="${(ac[1] - 56).toFixed(0)}" class="pill" id="p-ac"></text>
   </g>
 </svg>`;
 
@@ -384,7 +386,7 @@ ha-card { background:var(--ha-card-background, var(--card-background-color, #fff
 .dot.solar { fill:#f0a400; } .dot.grid-in { fill:#e5533d; } .dot.grid-out { fill:#2e9d5b; }
 .dot.home { fill:#f0a400; } .dot.hws { fill:#f26b2a; } .dot.pool { fill:#1f9fd0; }
 .dot.ac, .dot.ac-cool { fill:#3d7fd9; } .dot.ac-heat { fill:#e5533d; } .dot.ac-dry { fill:#16a394; } .dot.ac-fan { fill:#8b939d; }
-.ac-shadow { fill:#000; opacity:.1; } .ac-feet { fill:#9aa2ab; }
+.ac-shadow { fill:#000; opacity:.07; } .ac-bracket { fill:none; stroke:#8b939d; stroke-width:1; }
 .ac-top { fill:#fbfbfc; } .ac-front { fill:#eceef1; } .ac-side { fill:#dfe3e7; }
 .ac-grille { fill:#c9ced4; stroke:#aeb5bd; stroke-width:.6; }
 .ac-fan { fill:none; stroke:#7d8792; stroke-width:1.6; stroke-dasharray:2.2 2.2; }
@@ -454,7 +456,7 @@ ha-card { display:block; container-type:inline-size; }
     tap("#t-ac", c.aircon_climate || c.aircon); tap("#l-ac", c.aircon_climate || c.aircon); tap("#ac-unit", c.aircon_climate || c.aircon);
     tap("#tile-solar", c.solar); tap("#tile-self", c.home);
 
-    if (!c.aircon) ["#ac-unit", "#t-ac", "#l-ac", "#p-ac", "#w-ac", "#lead-ac"].forEach(s => { const el = $(s); if (el) el.style.display = "none"; });
+    if (!c.aircon) ["#ac-unit", "#t-ac", "#l-ac", "#p-ac", "#w-ac", "#lead-ac", "#dot-ac"].forEach(s => { const el = $(s); if (el) el.style.display = "none"; });
     this._dotState = {};
     this._built = true;
   }
